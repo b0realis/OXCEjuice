@@ -1,0 +1,588 @@
+diff --git a/src/Battlescape/Map.cpp b/src/Battlescape/Map.cpp
+index 3665cd199..3018be978 100644
+--- a/src/Battlescape/Map.cpp
++++ b/src/Battlescape/Map.cpp
+@@ -759,7 +759,7 @@ void Map::drawTerrain(Surface *surface)
+ 	NumberText *_numWaypid = 0;
+ 
+ 	// if we got bullet, get the highest x and y tiles to draw it on
+-	if (_projectile && _explosions.empty())
++	if (_projectile)
+ 	{
+ 		int part = _projectile->getItem() ? 0 : BULLET_SPRITES-1;
+ 		for (int i = 0; i <= part; ++i)
+@@ -858,6 +858,19 @@ void Map::drawTerrain(Surface *surface)
+ 		}
+ 	}
+ 
++	// the tiles spanned by the trail of each shotgun pellet in view (a straight path: by its first and last sprites)
++	struct PelletSpan { const Projectile *pellet; int lowX, lowY, highX, highY; };
++	std::vector<PelletSpan> pelletSpans;
++	for (const auto* pellet : _pellets)
++	{
++		tile = _save->getTile(pellet->getPosition().toTile());
++		if (_save->getDebugMode() || _save->getSide() == FACTION_PLAYER || (tile && tile->getVisible()))
++		{
++			Position first = pellet->getPosition(1).toTile(), last = pellet->getPosition(2 - BULLET_SPRITES).toTile();
++			pelletSpans.push_back({ pellet, std::min(first.x, last.x), std::min(first.y, last.y), std::max(first.x, last.x), std::max(first.y, last.y) });
++		}
++	}
++
+ 	// get corner map coordinates to give rough boundaries in which tiles to redraw are
+ 	_camera->convertScreenToMap(0, 0, &beginX, &dummy);
+ 	_camera->convertScreenToMap(surface->getWidth(), 0, &dummy, &beginY);
+@@ -1074,6 +1087,50 @@ void Map::drawTerrain(Surface *surface)
+ 						}
+ 					}
+ 
++					// draws the sprites of a bullet's trail that are on this tile, and their shadows
++					auto drawBullet = [&](const Projectile *bullet)
++					{
++						int begin = 0;
++						int end = BULLET_SPRITES;
++						int direction = 1;
++						if (bullet->isReversed())
++						{
++							begin = BULLET_SPRITES - 1;
++							end = -1;
++							direction = -1;
++						}
++
++						for (int i = begin; i != end; i += direction)
++						{
++							tmpSurface = _projectileSet->getFrame(bullet->getParticle(i));
++							Position voxelPos = bullet->getPosition(1-i);
++							// neither this sprite nor its shadow (on the floor below it) is on this tile
++							if (!tmpSurface || voxelPos.x / 16 != itX || voxelPos.y / 16 != itY || voxelPos.z / 24 < itZ)
++							{
++								continue;
++							}
++							// draw shadow on the floor
++							voxelPos.z = _save->getTileEngine()->castedShade(voxelPos);
++							if (voxelPos.z / 24 == itZ && _save->getTileEngine()->isVoxelVisible(voxelPos))
++							{
++								_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
++								bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
++								bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
++								Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 16, false, _nvColor);
++							}
++
++							// draw bullet itself
++							voxelPos = bullet->getPosition(1-i);
++							if (voxelPos.z / 24 == itZ && _save->getTileEngine()->isVoxelVisible(voxelPos))
++							{
++								_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
++								bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
++								bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
++								Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 0, false, _nvColor);
++							}
++						}
++					};
++
+ 					// check if we got bullet && it is in Field Of View
+ 					if (_projectile && _projectileInFOV)
+ 					{
+@@ -1122,52 +1179,18 @@ void Map::drawTerrain(Surface *surface)
+ 							// draw bullet on the correct tile
+ 							if (itX >= bulletLowX && itX <= bulletHighX && itY >= bulletLowY && itY <= bulletHighY)
+ 							{
+-								int begin = 0;
+-								int end = BULLET_SPRITES;
+-								int direction = 1;
+-								if (_projectile->isReversed())
+-								{
+-									begin = BULLET_SPRITES - 1;
+-									end = -1;
+-									direction = -1;
+-								}
+-
+-								for (int i = begin; i != end; i += direction)
+-								{
+-									tmpSurface = _projectileSet->getFrame(_projectile->getParticle(i));
+-									if (tmpSurface)
+-									{
+-										Position voxelPos = _projectile->getPosition(1-i);
+-										// draw shadow on the floor
+-										voxelPos.z = _save->getTileEngine()->castedShade(voxelPos);
+-										if (voxelPos.x / 16 == itX &&
+-											voxelPos.y / 16 == itY &&
+-											voxelPos.z / 24 == itZ &&
+-											_save->getTileEngine()->isVoxelVisible(voxelPos))
+-										{
+-											_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
+-											bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
+-											bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
+-											Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 16, false, _nvColor);
+-										}
+-
+-										// draw bullet itself
+-										voxelPos = _projectile->getPosition(1-i);
+-										if (voxelPos.x / 16 == itX &&
+-											voxelPos.y / 16 == itY &&
+-											voxelPos.z / 24 == itZ &&
+-											_save->getTileEngine()->isVoxelVisible(voxelPos))
+-										{
+-											_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
+-											bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
+-											bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
+-											Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 0, false, _nvColor);
+-										}
+-									}
+-								}
++								drawBullet(_projectile);
+ 							}
+ 						}
+ 					}
++					// and the shotgun pellets flying beside it
++					for (const auto& span : pelletSpans)
++					{
++						if (itX >= span.lowX && itX <= span.highX && itY >= span.lowY && itY <= span.highY)
++						{
++							drawBullet(span.pellet);
++						}
++					}
+ 
+ 					//draw particle clouds
+ 					int pixelMaskArray[] = { 0, 2, 1, 3 };
+diff --git a/src/Battlescape/Map.h b/src/Battlescape/Map.h
+index 0fdf2ca16..062b25a35 100644
+--- a/src/Battlescape/Map.h
++++ b/src/Battlescape/Map.h
+@@ -88,6 +88,7 @@ private:
+ 	int _cacheHasLOS; // -1 = unknown, 0 = no LOS, 1 = has LOS
+ 	int _animFrame;
+ 	Projectile *_projectile;
++	std::vector<Projectile*> _pellets;
+ 	bool _followProjectile;
+ 	bool _projectileInFOV;
+ 	std::list<Explosion *> _explosions;
+@@ -155,6 +156,8 @@ public:
+ 	void setProjectile(Projectile *projectile);
+ 	/// Gets projectile.
+ 	Projectile *getProjectile() const;
++	/// Sets the shotgun pellets flying beside the projectile.
++	void setPellets(const std::vector<Projectile*> &pellets) { _pellets = pellets; }
+ 	/// Sets follow projectile flag.
+ 	void setFollowProjectile(bool followProjectile) { _followProjectile = followProjectile; }
+ 	/// Gets follow projectile flag.
+diff --git a/src/Battlescape/Projectile.h b/src/Battlescape/Projectile.h
+index a263ca287..da81f218a 100644
+--- a/src/Battlescape/Projectile.h
++++ b/src/Battlescape/Projectile.h
+@@ -74,6 +74,10 @@ public:
+ 	bool move();
+ 	/// Gets the current position in voxel space.
+ 	Position getPosition(int offset = 0) const;
++	/// Gets a position counted from the end of the trajectory in voxel space.
++	Position getEndPosition(int offset = 0) const { return getPositionFromEnd(_trajectory, offset); }
++	/// Gets the number of voxels in the trajectory.
++	size_t getTrajectoryLength() const { return _trajectory.size(); }
+ 	/// Gets the two last position in voxel space.
+ 	LastPositions getLastPositions(int offset = 0) const { return LastPositions(getPosition(offset), getPosition(offset + ItemDropVoxelOffset)); }
+ 	/// Gets a particle from the particle array.
+diff --git a/src/Battlescape/ProjectileFlyBState.cpp b/src/Battlescape/ProjectileFlyBState.cpp
+index 529b7f282..3f0844357 100644
+--- a/src/Battlescape/ProjectileFlyBState.cpp
++++ b/src/Battlescape/ProjectileFlyBState.cpp
+@@ -59,6 +59,10 @@ ProjectileFlyBState::ProjectileFlyBState(BattlescapeGame *parent, BattleAction a
+  */
+ ProjectileFlyBState::~ProjectileFlyBState()
+ {
++	for (auto& pellet : _pellets)
++	{
++		delete pellet.projectile;
++	}
+ }
+ 
+ /**
+@@ -588,9 +592,180 @@ bool ProjectileFlyBState::createNewProjectile()
+ 		_parent->getSave()->appendToHitLog(HITLOG_NEW_SHOT, _action.actor->getFaction());
+ 	}
+ 
++	// a shotgun's extra pellets fly beside the lead pellet (only from a guided round's last waypoint)
++	if (_action.type != BA_THROW && _ammo && _ammo->getRules()->getShotgunPellets() != 0 && _ammo->getRules()->getDamageType()->isDirect()
++		&& (_action.type != BA_LAUNCH || _action.waypoints.size() <= 1))
++	{
++		createPellets();
++	}
++
+ 	return true;
+ }
+ 
++/**
++ * Fires a shotgun's extra pellets beside the projectile (the lead pellet), traced as they always
++ * were, and picks the round that ends the shot: the last to land in the map. As they all fly at one
++ * speed, that is the one with the longest path ending in the map; it becomes the projectile, and
++ * lands as the lead pellet always did, through the explosion state that resolves the shot. The
++ * others land as they get there (see flyPellets).
++ */
++void ProjectileFlyBState::createPellets()
++{
++	BattleActionAttack attack = BattleActionAttack::GetAferShoot(_action, _ammo);
++	int behaviorType = _ammo->getRules()->getShotgunBehaviorType();
++	int spread = _ammo->getRules()->getShotgunSpread();
++	int choke = _action.weapon->getRules()->getShotgunChoke();
++	Projectile *lead = _parent->getMap()->getProjectile();
++	Position firstPelletImpact = lead->getEndPosition(-2);
++	Position originVoxel = _parent->getSave()->getTileEngine()->getOriginVoxel(_action, _parent->getSave()->getTile(_origin));
++
++	for (int i = 1; i < _ammo->getRules()->getShotgunPellets(); ++i)
++	{
++		// use impact location to determine spread (instead of originally targeted voxel), as long as it's not the same as the origin
++		Position target = (behaviorType == 1 && firstPelletImpact != originVoxel) ? firstPelletImpact : _targetVoxel;
++		Projectile *proj = new Projectile(_parent->getMod(), _parent->getSave(), _action, _origin, target, _ammo);
++		int impact = V_EMPTY;
++		if (behaviorType == 1)
++		{
++			// pellet spread based on spread and choke values
++			impact = proj->calculateTrajectory(std::max(0.0, (1.0 - spread / 100.0) * choke / 100.0));
++		}
++		else
++		{
++			// pellet spread based on spread and firing accuracy with diminishing formula
++			// identical with vanilla formula when spread = 100 (default)
++			impact = proj->calculateTrajectory(std::max(0.0, (BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / 100.0) - i * 5.0 * spread / 100.0));
++		}
++		if (impact != V_EMPTY)
++		{
++			_pellets.push_back({ proj, impact, false });
++		}
++		else
++		{
++			delete proj;
++		}
++	}
++
++	// the round that ends the shot: the one whose path runs furthest before it lands in the map
++	auto reachInMap = [](const Pellet &pellet) { return pellet.impact != V_OUTOFBOUNDS ? pellet.projectile->getTrajectoryLength() : 0; };
++	auto last = std::max_element(_pellets.begin(), _pellets.end(), [&](const Pellet &a, const Pellet &b) { return reachInMap(a) < reachInMap(b); });
++	_leadIsPellet = last != _pellets.end() && reachInMap(*last) > reachInMap({ lead, _projectileImpact, true });
++	if (_leadIsPellet)
++	{
++		_parent->getMap()->setProjectile(last->projectile);
++		std::swap(_projectileImpact, last->impact);
++		*last = { lead, last->impact, true };
++	}
++	_pelletsHeard = 0;
++	// remember unit's original XP values, used for nerfing the pellets' (see pelletLands)
++	_unit->rememberXP();
++	showPellets();
++}
++
++/**
++ * Moves the shotgun pellets on; those at the end of their path land.
++ * Their hit animations play meanwhile, at the pace of the explosion state (every third frame here),
++ * until the projectile lands and its explosion state takes them over.
++ */
++void ProjectileFlyBState::flyPellets()
++{
++	size_t flying = _pellets.size();
++	for (auto pellet = _pellets.begin(); pellet != _pellets.end();)
++	{
++		if (pellet->projectile->move())
++		{
++			++pellet;
++			continue;
++		}
++		pelletLands(*pellet);
++		delete pellet->projectile;
++		pellet = _pellets.erase(pellet);
++	}
++	if (_pellets.size() != flying)
++	{
++		showPellets();
++	}
++
++	if (++_pelletTicks % 3 == 0)
++	{
++		auto *explosions = _parent->getMap()->getExplosions();
++		for (auto explosion = explosions->begin(); explosion != explosions->end();)
++		{
++			if ((*explosion)->animate())
++			{
++				++explosion;
++				continue;
++			}
++			delete *explosion;
++			explosion = explosions->erase(explosion);
++		}
++	}
++}
++
++/**
++ * Lands a shotgun pellet at the end of its path (nothing happens if that is off the map):
++ * its hit animation and damage, reduced by the range it flew (not the lead pellet's, as when it
++ * lands as the projectile), and its sound: at most four pellets are heard, together half as loud as a hit.
++ * @param pellet The pellet.
++ */
++void ProjectileFlyBState::pelletLands(const Pellet &pellet)
++{
++	if (pellet.impact != V_OUTOFBOUNDS)
++	{
++		BattleActionAttack attack = BattleActionAttack::GetAferShoot(_action, _ammo);
++		Position pos = pellet.projectile->getPosition();
++		if (pellet.impact == V_UNIT)
++		{
++			projectileHitUnit(pos);
++		}
++		Explosion *explosion = new Explosion(pos, _ammo->getRules()->getHitAnimation(), 0, false, false, _ammo->getRules()->getHitAnimationFrames());
++		float range = pellet.lead ? 0.0f : pellet.projectile->getDistance();
++		int power = 0;
++		if (_action.weapon->getRules()->getIgnoreAmmoPower())
++		{
++			power = _action.weapon->getRules()->getPowerBonus(attack) - _action.weapon->getRules()->getPowerRangeReduction(range);
++		}
++		else
++		{
++			power = _ammo->getRules()->getPowerBonus(attack) - _ammo->getRules()->getPowerRangeReduction(range);
++		}
++		_parent->getMap()->getExplosions()->push_back(explosion);
++		_parent->getSave()->getTileEngine()->hit(attack, pos, power, _ammo->getRules()->getDamageType());
++
++		// up to four pellets heard, together half as loud as a hit (sound distance 0 is full volume, 255 silent)
++		const int maxHeard = 4;
++		int sound = _ammo->getRules()->getHitSound();
++		if (sound != Mod::NO_SOUND && _pelletsHeard < maxHeard)
++		{
++			++_pelletsHeard;
++			int share = 128 / std::min(_ammo->getRules()->getShotgunPellets() - 1, maxHeard);
++			_parent->getMod()->getSoundByDepth(_parent->getDepth(), sound)->play(-1, _parent->getMap()->getSoundAngle(pos.toTile()), 255 - share);
++		}
++	}
++	// nerf unit's XP values (gained via extra shotgun bullets); the lead pellet's XP counts in full
++	if (pellet.lead)
++	{
++		_unit->rememberXP();
++	}
++	else
++	{
++		_unit->nerfXP();
++	}
++}
++
++/**
++ * Gives the map the pellets in flight to draw.
++ */
++void ProjectileFlyBState::showPellets()
++{
++	std::vector<Projectile*> flying;
++	for (const auto& pellet : _pellets)
++	{
++		flying.push_back(pellet.projectile);
++	}
++	_parent->getMap()->setPellets(flying);
++}
++
+ /**
+  * Deinitialize the state.
+  */
+@@ -654,11 +829,7 @@ void ProjectileFlyBState::think()
+ 	else
+ 	{
+ 		BattleActionAttack attack = BattleActionAttack::GetAferShoot(_action, _ammo);
+-		if (_action.type != BA_THROW && _ammo && _ammo->getRules()->getShotgunPellets() != 0)
+-		{
+-			// shotgun pellets move to their terminal location instantly as fast as possible
+-			_parent->getMap()->getProjectile()->skipTrajectory();
+-		}
++		flyPellets();
+ 		if (!_parent->getMap()->getProjectile()->move())
+ 		{
+ 			// impact !
+@@ -736,11 +907,13 @@ void ProjectileFlyBState::think()
+ 						offset = -2;
+ 					}
+ 
++					// the lead pellet's hit has no range reduction, another pellet's does
++					int range = (shotgun && !_leadIsPellet) ? 0 : _range + _parent->getMap()->getProjectile()->getDistance();
+ 					_parent->statePushFront(new ExplosionBState(
+ 						_parent, _parent->getMap()->getProjectile()->getLastPositions(offset),
+ 						attack, 0,
+ 						noMoreShotsToShoot(),
+-						shotgun ? 0 : _range + _parent->getMap()->getProjectile()->getDistance()
++						range
+ 					));
+ 
+ 					if (_projectileImpact == V_UNIT)
+@@ -748,93 +921,6 @@ void ProjectileFlyBState::think()
+ 						projectileHitUnit(_parent->getMap()->getProjectile()->getPosition(offset));
+ 					}
+ 
+-					// remember unit's original XP values, used for nerfing below
+-					_unit->rememberXP();
+-
+-					// special shotgun behaviour: trace extra projectile paths, and add bullet hits at their termination points.
+-					if (shotgun)
+-					{
+-						int behaviorType = _ammo->getRules()->getShotgunBehaviorType();
+-						int spread = _ammo->getRules()->getShotgunSpread();
+-						int choke = _action.weapon->getRules()->getShotgunChoke();
+-						Position firstPelletImpact = _parent->getMap()->getProjectile()->getPosition(-2);
+-						Position originalTarget = _targetVoxel;
+-
+-						int i = 1;
+-						while (i != _ammo->getRules()->getShotgunPellets())
+-						{
+-							if (behaviorType == 1)
+-							{
+-								// use impact location to determine spread (instead of originally targeted voxel), as long as it's not the same as the origin
+-								if (firstPelletImpact != _parent->getSave()->getTileEngine()->getOriginVoxel(_action, _parent->getSave()->getTile(_origin)))
+-								{
+-									_targetVoxel = firstPelletImpact;
+-								}
+-								else
+-								{
+-									_targetVoxel = originalTarget;
+-								}
+-							}
+-
+-
+-							Projectile *proj = new Projectile(_parent->getMod(), _parent->getSave(), _action, _origin, _targetVoxel, _ammo);
+-
+-							// let it trace to the point where it hits
+-							int secondaryImpact = V_EMPTY;
+-							if (behaviorType == 1)
+-							{
+-								// pellet spread based on spread and choke values
+-								secondaryImpact = proj->calculateTrajectory(std::max(0.0, (1.0 - spread / 100.0) * choke / 100.0));
+-
+-							}
+-							else
+-							{
+-								// pellet spread based on spread and firing accuracy with diminishing formula
+-								// identical with vanilla formula when spread = 100 (default)
+-								secondaryImpact = proj->calculateTrajectory(std::max(0.0, (BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / 100.0) - i * 5.0 * spread / 100.0));
+-							}
+-
+-							if (secondaryImpact != V_EMPTY)
+-							{
+-								// as above: skip the shot to the end of it's path
+-								proj->skipTrajectory();
+-								// insert an explosion and hit
+-								if (secondaryImpact != V_OUTOFBOUNDS)
+-								{
+-									if (secondaryImpact == V_UNIT)
+-									{
+-										projectileHitUnit(proj->getPosition(offset));
+-									}
+-									Explosion *explosion = new Explosion(proj->getPosition(offset), _ammo->getRules()->getHitAnimation(), 0, false, false, _ammo->getRules()->getHitAnimationFrames());
+-									int power = 0;
+-									if (_action.weapon->getRules()->getIgnoreAmmoPower())
+-									{
+-										power = _action.weapon->getRules()->getPowerBonus(attack) - _action.weapon->getRules()->getPowerRangeReduction(proj->getDistance());
+-									}
+-									else
+-									{
+-										power = _ammo->getRules()->getPowerBonus(attack) - _ammo->getRules()->getPowerRangeReduction(proj->getDistance());
+-									}
+-									_parent->getMap()->getExplosions()->push_back(explosion);
+-									_parent->getSave()->getTileEngine()->hit(attack, proj->getPosition(offset), power, _ammo->getRules()->getDamageType());
+-
+-									//do not work yet
+-//									if (_ammo->getRules()->getExplosionRadius(_unit) != 0)
+-//									{
+-//										_parent->getTileEngine()->explode({ _action, _ammo }, proj->getPosition(offset), _ammo->getRules()->getPower(), _ammo->getRules()->getDamageType(), _ammo->getRules()->getExplosionRadius(), _unit);
+-//									}
+-								}
+-							}
+-							++i;
+-							delete proj;
+-						}
+-
+-						// reset back for the next shot in the (potential) autoshot sequence
+-						_targetVoxel = originalTarget;
+-					}
+-
+-					// nerf unit's XP values (gained via extra shotgun bullets)
+-					_unit->nerfXP();
+ 				}
+ 				else if (noMoreShotsToShoot())
+ 				{
+@@ -844,6 +930,13 @@ void ProjectileFlyBState::think()
+ 
+ 			delete _parent->getMap()->getProjectile();
+ 			_parent->getMap()->setProjectile(0);
++			// pellets still flying are leaving the map: they end with the shot
++			for (auto& pellet : _pellets)
++			{
++				delete pellet.projectile;
++			}
++			_pellets.clear();
++			showPellets();
+ 		}
+ 	}
+ }
+@@ -857,6 +950,10 @@ void ProjectileFlyBState::cancel()
+ 	if (_parent->getMap()->getProjectile())
+ 	{
+ 		_parent->getMap()->getProjectile()->skipTrajectory();
++		for (auto& pellet : _pellets)
++		{
++			pellet.projectile->skipTrajectory();
++		}
+ 		Position p = _parent->getMap()->getProjectile()->getPosition().toTile();
+ 		if (!_parent->getMap()->getCamera()->isOnScreen(p, false, 0, false))
+ 			_parent->getMap()->getCamera()->centerOnPosition(p);
+diff --git a/src/Battlescape/ProjectileFlyBState.h b/src/Battlescape/ProjectileFlyBState.h
+index 067c7b3ba..49ef984b8 100644
+--- a/src/Battlescape/ProjectileFlyBState.h
++++ b/src/Battlescape/ProjectileFlyBState.h
+@@ -18,6 +18,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include <unordered_set>
++#include <vector>
+ #include "BattleState.h"
+ #include "Position.h"
+ 
+@@ -27,6 +28,7 @@ namespace OpenXcom
+ class BattlescapeGame;
+ class BattleUnit;
+ class BattleItem;
++class Projectile;
+ class Tile;
+ 
+ /**
+@@ -43,6 +45,24 @@ private:
+ 	/// Tries to create a projectile sprite.
+ 	bool createNewProjectile();
+ 	bool _initialized, _targetFloor;
++	/// A shotgun pellet flying beside the projectile.
++	struct Pellet
++	{
++		Projectile *projectile;
++		int impact; // what its path meets (a VoxelType)
++		bool lead;  // the lead pellet, the one the shot was aimed with
++	};
++	std::vector<Pellet> _pellets;
++	int _pelletsHeard = 0, _pelletTicks = 0;
++	bool _leadIsPellet = false; // the lead pellet flies among the pellets, another pellet is the projectile
++	/// Fires a shotgun's extra pellets beside the projectile.
++	void createPellets();
++	/// Moves the pellets on, landing those at the end of their path.
++	void flyPellets();
++	/// Lands a pellet at the end of its path.
++	void pelletLands(const Pellet &pellet);
++	/// Gives the map the pellets in flight.
++	void showPellets();
+ 
+ public:
+ 	/// Creates a new ProjectileFly class
+diff --git a/src/Engine/Sound.cpp b/src/Engine/Sound.cpp
+index e2d38c7df..3fe8ac61a 100644
+--- a/src/Engine/Sound.cpp
++++ b/src/Engine/Sound.cpp
+@@ -89,6 +89,13 @@ void Sound::play(int channel, int angle, int distance) const
+ 				Log(LOG_WARNING) << Mix_GetError();
+ 			}
+ 		}
++		else if (distance != 0)
++		{
++			if (!Mix_SetDistance(chan, distance))
++			{
++				Log(LOG_WARNING) << Mix_GetError();
++			}
++		}
+ 	}
+ }
+ 

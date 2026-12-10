@@ -1,0 +1,4 @@
+name: "Shotgun test"
+version: 1.0
+description: "Test only: the rifle's clip fires seven pellets, so a shotgun can be tried in vanilla UFO."
+master: xcom1
