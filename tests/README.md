@@ -1,0 +1,78 @@
+# Shotgun regression test
+
+This optional test drives OXCE's New Battle generator, projectile states, map drawing
+and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
+UFO game files. The game patch installs none of these test files.
+
+## Build the two test executables
+
+Run the following from the OXCEjuice directory on macOS or Linux. Change the first two
+paths to point at a local upstream checkout and the original UFO data directory.
+The data directory should contain the MAPS, TERRAIN and other game folders.
+
+~~~sh
+set -e
+oxce=/path/to/OpenXcom
+ufo=/path/to/UFO
+base=f0134ef8065799c7723953d64b565f7832bfd782
+work=$(mktemp -d)
+echo "Test builds in $work"
+for variant in stock patched
+do
+    src="$work/$variant"
+    mkdir "$src"
+    git -C "$oxce" archive "$base" | tar -xf - -C "$src"
+    if [ "$variant" = patched ]; then
+        git -C "$src" apply --whitespace=error-all "$PWD/shotgun.patch"
+    fi
+    mv "$src/src/main.cpp" "$src/src/oxce-main.inc"
+    cp tests/shotgun.cpp "$src/src/main.cpp"
+    # The test supplies its own main, so omit the Cocoa launcher on macOS.
+    touch "$src/empty.m"
+    cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCREATE_BUNDLE=OFF \
+        -DMACOS_SDLMAIN_M_PATH="$src/empty.m"
+    cmake --build "$src/build" -j4
+done
+python3 tests/check.py "$work/stock/build/bin/openxcom" \
+    "$work/patched/build/bin/openxcom" "$ufo"
+~~~
+
+The two copies use a test entry point in place of the usual menu. Supply any additional
+CMake flags your installation needs to link SDL and its codecs. The runner creates a
+temporary profile, links the UFO folder, copies ShotgunTest and writes temporary rules.
+It removes the profile on exit. The two build directories remain under the printed path.
+
+## What to look for
+
+The first battle creates the squad. All comparisons reuse that squad and a fixed terrain
+seed. A soldier shoots along a clear lane at a hostile unit. Other units have zero time
+units to prevent reaction fire. The test restores health and stun between shots except
+for the fatal hit check.
+
+| Case | Expected result |
+| --- | --- |
+| Ordinary rounds and single-pellet shells | The same hits, damage, firing XP, TU, flight frames, off-map flag and deaths as stock for snap shots and three-round bursts. |
+| Seven pellets, both spread modes | A target on the last column can be hit even when the stock aimed pellet left the map. A flight should last more than one frame. |
+| Normal versus skipped flight | The same outcomes at 11 tiles and at three tiles, including close-range bursts. |
+| Ammo, XP and cleanup | One round per snap shot or three per burst. At most two firing XP per shell in this fixture. No duplicate hits, leftover projectiles or unfinished hit animations. |
+| Fatal secondary hit | On seed 10001, with test power raised to 250, the aimed pellet misses the map. A secondary pellet kills the target and the state queue finishes. |
+
+To check presentation, play a normal build with ShotgunTest enabled. Fire towards a
+wall at an angle so some pellets land earlier than others. Watch the later trails as
+the first hits animate. Listen for quiet early impacts and one normal final impact
+with stereo enabled and disabled. The headless test cannot judge appearance or loudness.
+
+## Additional validation on the pinned revision
+
+The Apple silicon run also exercised two and twenty pellets, faster and slower bullets,
+tightly grouped shots, disabled hit art and area-damage ammunition. Across 320 pairs
+of normal and skipped actions, hit counts, damage, firing XP, TU and ammunition matched.
+The ordinary rifle, single-pellet and area-damage controls matched stock in all 72 pairs.
+These totals include extra development cases beyond the portable checks above.
+
+AddressSanitizer reported no memory-access errors during the paired checks. Leak detection
+was disabled. UndefinedBehaviorSanitizer found a pre-existing null member call while New
+Battle generates the squad. Stock OXCE reproduces it before shooting. On this revision,
+`SavedBattleGame.cpp` line 3032 calls `BattlescapeState::getGame` at line 2571 before a
+battle state is attached. The pellet patch leaves that startup code alone.

@@ -2,9 +2,12 @@
 
 **Shotgun pellets in flight, for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
 
-One small patch. A shotgun's pellets become real projectiles on the battlescape: they leave the
-barrel together, fly side by side and land one by one. It also fixes the *shotgun void*, where a
-blast whose lead pellet flies off the map does nothing at all.
+[shotgun.patch](shotgun.patch) brings the shotgun flight and impact behaviour from
+[OpenXcom3D](https://github.com/b0realis/OpenXcom3D) to OXCE's isometric battlescape.
+Each pellet can hit independently, even if the aimed pellet flies off the map.
+The patch needs no OpenXcom3D files, new rules or save conversion.
+
+**[Install the shotgun patch on a clean OXCE checkout](INSTALL.md)** · Linux, macOS and Windows
 
 | Before: the blast lands the moment it is fired | After: the pellets fly, and land where their paths end |
 | :---: | :---: |
@@ -12,107 +15,80 @@ blast whose lead pellet flies off the map does nothing at all.
 
 ## What changes in play
 
-**Before.** Only the lead pellet is traced when a shotgun fires. It is skipped to its end at once,
-and the other pellets are traced there, as it lands. When the lead pellet misses and leaves the map
-(into the sky, or past a target near the map's edge), no other pellet is traced: the whole blast
-does nothing, however many pellets would have hit. The other pellets' hits are silent.
+In stock OXCE the aimed pellet travels instantly. The game traces the other pellets
+when that first pellet lands. If it leaves the map, the other pellets never get a chance to hit.
 
-**After.**
-- Every pellet is traced when the shot is fired, with the same targets, spread and accuracy
-  formulas as before (both `shotgunBehavior` values, `shotgunSpread`, `shotgunChoke`).
-- They fly beside one another at the round's speed, drawn with its `bulletSprite`. Each lands where
-  its own path ends: its hit animation and its damage, reduced by the range it flew, as before.
-- No pellet is lost when the lead pellet leaves the map.
-- The shot ends with the last pellet to land in the map, through the explosion state, as the lead
-  pellet's always did: deaths, stuns and the weapon lowered are resolved there.
-- The lead pellet keeps its rules wherever it lands: no range reduction, and its experience is not
-  capped with the other pellets'.
-- Pellet hits are heard, quietly: at most four a shot, together half as loud as one hit.
+With this patch a direct-damage shell with at least two pellets launches all its paths together.
+Each visible pellet uses the existing bullet sprite, speed and shadow. Shorter paths can hit
+while the rest of the shell is still flying. Up to four early impacts play quietly, followed
+by the normal impact sound. Skipping the flight preserves the order of the hits.
 
-Nothing changes for any other weapon, and no ruleset or save changes are needed.
+The weapon still spends the usual ammo and time units. The aimed pellet keeps its original
+range and experience rules. Extra pellets use their own travelled distances and share OXCE's
+extra-pellet XP cap. Single-pellet shells and area-damage shells keep their instant travel.
+A mod that supplies no `bulletSprite` on either the ammo or the weapon will have invisible
+trails. Its hits still resolve.
 
 ## Based on
 
 OXCE **8.7.1**, commit
 [`f0134ef8065799c7723953d64b565f7832bfd782`](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782)
-on the `oxce-plus` branch (2026-09-29). The patch may apply to later commits too: `git apply --check`
-tells you.
+on the `oxce-plus` branch (2026-09-29). On other revisions, check the patch before applying it.
 
-## Apply and build
+## Quick start for OXCE developers
+
+From a clean OXCE source tree at the revision above, with `OXCEjuice` alongside it, run
+the check first. If it succeeds, apply the patch and rebuild your usual target.
 
 ```sh
-git clone https://github.com/MeridianOXC/OpenXcom.git
-cd OpenXcom
-git checkout f0134ef8065799c7723953d64b565f7832bfd782
-git apply --check /path/to/OXCEjuice/shotgun.patch
-git apply /path/to/OXCEjuice/shotgun.patch
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j4
+git apply --check --whitespace=error-all ../OXCEjuice/shotgun.patch
+git apply --whitespace=error-all ../OXCEjuice/shotgun.patch
+git diff --check
 ```
 
-The dependencies and the game data are set up as for any OXCE build: see OXCE's own build
-instructions for your system. To undo the patch: `git apply -R /path/to/OXCEjuice/shotgun.patch`.
+To undo the patch, run `git apply -R ../OXCEjuice/shotgun.patch` from OpenXcom and rebuild.
+If you applied an older OXCEjuice patch, reverse it with that original patch file first.
 
 ## Try it
 
-`test-mod/ShotgunTest` is a tiny mod for vanilla UFO that makes the rifle's clip fire seven
-pellets. Copy it into your user `mods` folder, enable it, and fire a rifle in any battle.
+Copy [ShotgunTest](test-mod/ShotgunTest) to your user mods folder and enable it for UFO.
+It turns a rifle clip into a seven-pellet shell for testing. Try snap shots at an alien near
+the map edge with clear ground behind it. Watch how the spread changes at close range.
+Disable the test mod before returning to normal play.
 
-To see the void fixed, shoot at a target with open ground behind it up to the map's edge, with a
-soldier whose snap shot often misses. Unpatched, every shot whose lead pellet misses does nothing;
-patched, the other pellets still land and hit.
+## How a shell works
 
-A mod's shotgun rounds were never drawn before, so a round with no `bulletSprite` (on the ammo or on
-the weapon) flies invisibly; most mods' shotguns have one on the weapon.
+1. **Aim.** `ProjectileFlyBState::createPellets` traces every path before the first hit can
+   alter the terrain. Mode 0 aims at the original target with successively lower accuracy.
+   Mode 1 spreads around the aimed pellet's endpoint using the weapon's choke.
+2. **Choose the last impact.** OXCE follows one projectile. The last pellet due to land
+   on the map fills that role, with the aimed pellet winning ties. When every pellet
+   misses, the longest miss ends the shot. That projectile owns the other paths.
+3. **Fly.** `moveProjectiles` advances the paths in the same order during normal and skipped
+   playback. The map checks visibility separately for each path and draws only the part of
+   each trail that belongs on the current tile.
+4. **Land.** `hitPellet` sends early impacts to OXCE's tile engine. The final hit uses
+   `ExplosionBState` so the usual casualty, stun and end-of-shot handling runs once.
+   The small `BattleUnit` helper keeps the aimed pellet outside the cap even if it lands early.
+   The sound change lets mono playback respect the requested attenuation.
 
-## How it works
+Planning the spread before damage can change random-number order and results relative
+to stock OXCE. The comparison below measures a specific failure at the map edge.
 
-All of it is in `ProjectileFlyBState` and `Map`:
+## Checked against OXCE
 
-- `createPellets()` traces the extra pellets when the shot is fired: the loop that used to run when
-  the lead pellet landed, moved. It then picks the round that ends the shot. All pellets fly at one
-  speed, so the last to land in the map is the one with the longest path ending in it. That round
-  becomes the map's projectile; the lead pellet, if it is not that round, flies among the pellets.
-- `flyPellets()` moves the pellets on every frame, before the projectile, and plays their hit
-  animations until the projectile's explosion state takes them over.
-- `pelletLands()` lands a pellet: the hit, the damage and the sound, as the old loop did.
-- `Map::drawTerrain()` draws each pellet on the tiles its trail spans, with the projectile's own
-  drawing code, now a small lambda. That code also no longer traces a sprite's floor shadow on
-  tiles the sprite isn't on.
+On Apple silicon, a generated UFO battle put the target 11 tiles away on the last column.
+Both builds used the same 48 seeds per mode. The aimed pellet left the map in the same
+25 trials per mode. The table counts those trials in which another pellet hit the target.
 
-The cost is a few projectiles stepping along precomputed paths, for the length of one shot.
+| Seven-pellet shell | Stock OXCE | With this patch |
+| --- | ---: | ---: |
+| Standard spread, mode 0 | 0 / 25 | 11 / 25 |
+| Mode 1, spread 65 and choke 80 | 0 / 25 | 10 / 25 |
 
-## Tested
-
-On Linux, Release builds of the same commit, unpatched against patched, under Xvfb. Nine snap shots
-each at a target 11 tiles away standing at the map's edge, with a soldier who often misses.
-
-| Test | Unpatched | Patched |
-| --- | --- | --- |
-| Vanilla UFO with `test-mod/ShotgunTest` (rifle, 7 pellets, `shotgunBehavior: 0`, snap shot 37%) | lead pellet off the map in 7 of 9 shots, each doing nothing at all; **2 hits** | lead pellet off the map in 4 of 9 shots, other pellets still landing in all 4; **11 hits** |
-| XPiratez (a shotgun and its shells, 7 pellets, `shotgunBehavior: 1`) | lead pellet off the map in 5 of 9 shots, each doing nothing at all; 20 hits | lead pellet off the map in 6 of 9 shots; 16 hits |
-
-The dice fall differently in the two builds (the pellets are rolled at the shot, not at the landing),
-so single runs differ by luck as well.
-
-With `shotgunBehavior: 1` the pellets spread round the lead pellet's end point, so most of them
-follow a lead pellet that leaves the map; with behaviour 0 each pellet is aimed at the target, and
-the void cost every pellet.
-
-Also checked: a target with 1 health dies on the shot that hits it, including shots whose lead pellet
-left the map (the last pellet in the map ends the shot); no crashes or errors in the game's log.
-
-## Files
-
-Six files, 291 lines added and 137 removed.
-
-| File | Change |
-| --- | --- |
-| `src/Battlescape/ProjectileFlyBState.h`, `.cpp` | the pellets traced at the shot, flown beside the round and landed one by one; the old loop at the landing removed |
-| `src/Battlescape/Map.h`, `.cpp` | the pellets in flight, drawn with the projectile's drawing code; the projectile drawn while hits play |
-| `src/Battlescape/Projectile.h` | two one-line getters: a point counted from the path's end, and the path's length |
-| `src/Engine/Sound.cpp` | the loudness given to `Sound::play` applies with mono sound too (no other caller passes one) |
+The [optional regression checks](tests/README.md) also compare snap shots, bursts,
+skipped flight and a lethal hit by a secondary pellet. They run in a temporary profile
+with original UFO data, the supplied test mod and dummy SDL video and audio drivers.
 
 ## Licence
 
