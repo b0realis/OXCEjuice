@@ -18,9 +18,11 @@ class Shot(NamedTuple):
     killed: int
 
 
-def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, lethal=False):
+def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, lethal=False,
+        extra="", trail="", sounds=None, stereo=False, hit_frame=26):
     # Both builds get identical rules, including a non-default choke for mode 1.
     clip = f"    shotgunPellets: {count}\n    shotgunBehavior: {mode}\n"
+    clip += extra
     if lethal:
         clip += "    power: 250\n"
     if mode:
@@ -30,6 +32,8 @@ def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, let
                XDG_CONFIG_HOME=str(config), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                TEST_COUNT=str(count), TEST_SHOTS=str(shots), TEST_NEAR=str(int(near)),
                TEST_SKIP=str(int(skip)), TEST_BURST=str(int(burst)), TEST_LETHAL=str(int(lethal)))
+    env.update(TEST_TRAIL=trail, TEST_STEREO=str(int(stereo)), TEST_HIT_FRAME=str(hit_frame),
+               TEST_SOUND_22=str(sounds[0] if sounds else -1), TEST_SOUND_13=str(sounds[1] if sounds else -1))
     command = [exe, "-data", str(exe.parent) + "/", "-user", str(profile) + "/",
                "-config", str(config) + "/", "-master", "xcom1"]
     output = subprocess.check_output(command, cwd=exe.parent, env=env, text=True, timeout=90)
@@ -43,6 +47,43 @@ def compare(normal, skipped):
     for seed, (a, b) in enumerate(zip(normal, skipped), 10001):
         if a._replace(frames=b.frames) != b:
             raise RuntimeError(f"Skipping changed seed {seed}: {a} vs {b}")
+
+
+def check_effects(patched):
+    # A tight group at three tiles gives four quiet impacts and one normal sound.
+    tight = ("    shotgunPelletSprite: 1\n    shotgunSpread: 0\n"
+             "  - type: STR_RIFLE\n    accuracySnap: 500\n")
+    # Expected counts in the mixer for the UFO rifle (22) and cannon (13).
+    cases = [
+        ("", (5, 0), 26),
+        ("hitSound: 13", (0, 5), 26),
+        ("shotgunPelletSound: 13", (1, 4), 26),
+        ("shotgunPelletSound: -1", (1, 0), 26),
+        ("shotgunPelletVolume: 0", (1, 0), 26),
+        ("shotgunPelletSoundLimit: 0", (1, 0), 26),
+        ("shotgunPelletSoundLimit: 2", (3, 0), 26),
+        ("shotgunPelletHitAnimation: 36", (5, 0), 36),
+        ("shotgunPelletHitAnimation: -1", (5, 0), -1),
+    ]
+    for stereo in (False, True):
+        for rule, sounds, frame in cases:
+            run(patched, shots=1, near=True, extra=f"    {rule}\n" + tight,
+                sounds=sounds, stereo=stereo, trail="STR_RIFLE", hit_frame=frame)
+    # Even an oversized limit cannot fill all of OXCE's free mixer channels.
+    run(patched, count=12, shots=1, near=True, sounds=(9, 0),
+        extra="    shotgunPelletSoundLimit: 999\n" + tight)
+
+    # On seed 10001 a secondary hit finishes the shot. It keeps the pistol trail.
+    custom = ("    shotgunPelletSprite: 1\n    shotgunPelletSound: [13, 19]\n"
+              "    shotgunPelletVolume: 35\n    shotgunPelletSoundLimit: 2\n"
+              "    shotgunPelletHitAnimation: 36\n")
+    run(patched, shots=1, extra=custom, trail="STR_PISTOL")
+    run(patched, shots=1, extra="    bulletSprite: 1\n", trail="STR_PISTOL")
+    for count in (0, 1, 7):
+        case = dict(count=count, shots=12, burst=True, near=True)
+        if run(patched, **case) != run(patched, extra=custom, **case):
+            raise RuntimeError(f"Presentation rules changed combat for {count} pellets")
+    print("Pellet trails, mono and stereo, sound limits, impact animations and combat parity passed")
 
 
 def check(stock, patched):
@@ -72,6 +113,7 @@ def check(stock, patched):
     if not original.off_map or original.hits or not fixed.killed:
         raise RuntimeError("Secondary pellet failed to resolve a fatal hit")
     print("Secondary-pellet kill passed")
+    check_effects(patched)
 
 
 if __name__ == "__main__":

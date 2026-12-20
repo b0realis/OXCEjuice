@@ -1,3 +1,9 @@
 items:
   - type: STR_RIFLE_CLIP
     shotgunPellets: 7
+    # Test 2 demo. Comment out these five lines to compare with the defaults.
+    shotgunPelletSprite: 1        # Pistol trails alongside the rifle trail
+    shotgunPelletSound: 13        # Heavy cannon impacts before the final rifle hit
+    shotgunPelletVolume: 35       # Combined percentage for early hits
+    shotgunPelletSoundLimit: 2    # At most two early sounds per shell
+    shotgunPelletHitAnimation: 36 # Laser flashes make early hits easy to spot

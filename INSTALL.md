@@ -66,7 +66,7 @@ git diff --stat
 ```
 
 `git diff --check` should print nothing. On the tested revision the summary
-lists **seven files**.
+lists **ten files**.
 
 | Files under `src/` | Purpose |
 | --- | --- |
@@ -74,7 +74,9 @@ lists **seven files**.
 | `Battlescape/Projectile.h` | Keep the other paths with the projectile that finishes the shot. |
 | `Battlescape/Map.cpp` and `.h` | Draw visible trails and their shadows. |
 | `Engine/Sound.cpp` | Keep early impacts quiet in mono. |
+| `Mod/RuleItem.cpp` and `.h` | Load and validate the five optional pellet rules. |
 | `Savegame/BattleUnit.h` | Preserve the aimed pellet's XP when it lands early. |
+| `Ufopaedia/StatsForNerdsState.cpp` | Show the overrides alongside OXCE's existing properties in debug mode. |
 
 ## 3. Build the game
 
@@ -164,13 +166,18 @@ paths keep the test settings, mods and saves separate from your campaign.
 
 ![Seven rifle pellets crossing the battlescape in the test mod](pictures/after.png)
 
-The test mod only supplies ammunition rules. Disable it after the check.
+The Test 2 mod uses different trails and laser flashes for easy comparison.
+To try the defaults, comment out the five lines below `shotgunPellets: 7`
+in `ShotgunTest/Ruleset/shotgun_test.rul` and restart.
+Set `shotgunPelletSoundLimit: 0` to hear just the final hit. See the
+[shotgun rules](README.md#shotgun-rules-for-modders) for more examples.
+Disable the test mod after the check.
 An existing mod with multi-pellet ammunition needs no changes. For repeatable
 comparisons, see the [automated test instructions](tests/README.md).
 
 ## 5. Undo the patch
 
-Keep the exact patch you applied. If the seven files are still as patched,
+Keep the exact patch you applied. If the ten files are still as patched,
 run the following from `OpenXcom`. Stop if the reverse check reports an error.
 
 ```sh
@@ -192,4 +199,4 @@ to the test installation again.
 | CMake cannot find SDL | Check that pkg-config can see the SDL 1.2 development files. For a custom prefix, add its `lib/pkgconfig` directory to `PKG_CONFIG_PATH` before configuring. |
 | UFO or the test mod is missing | Check the profile tree above. `MAPS` belongs directly under `UFO`, and `metadata.yml` directly under `ShotgunTest`. |
 | The rifle still fires one bullet | Confirm that you launched the new executable and enabled **Shotgun test** in the test profile. The normal UFO rifle fires a single bullet. |
-| A modded shell hits without a visible trail | Check for a `bulletSprite` on its ammo or weapon. A missing sprite hides the trail but does not prevent damage. |
+| A modded shell hits without a visible trail | Check `bulletSprite` on the ammo or weapon. An optional `shotgunPelletSprite` changes the extra paths only. |

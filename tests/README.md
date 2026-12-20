@@ -57,11 +57,18 @@ for the fatal hit check.
 | Normal versus skipped flight | The same outcomes at 11 tiles and at three tiles, including close-range bursts. |
 | Ammo, XP and cleanup | One round per snap shot or three per burst. At most two firing XP per shell in this fixture. No duplicate hits, leftover projectiles or unfinished hit animations. |
 | Fatal secondary hit | On seed 10001, with test power raised to 250, the aimed pellet misses the map. A secondary pellet kills the target and the state queue finishes. |
+| Pellet sprites | The aimed pellet keeps the rifle trail in a tight group. On seed 10001 the last pellet uses the pistol trail when configured through either `bulletSprite` or `shotgunPelletSprite`. |
+| Impact sounds | In mono and stereo, the dummy SDL mixer receives four early samples and a final one. With `shotgunPelletSound: 13` the mix contains four cannon impacts and one rifle hit. With `-1` only the rifle hit remains. Setting just `hitSound: 13` changes all five. |
+| Volume and limit | Zero volume or a zero sound limit leaves just the final sound. A limit of two allows two early sounds. A limit of 999 in a twelve-pellet shell is capped at eight early sounds. |
+| Impact animation | On a tight hit, frame 36 appears on six early hits and frame 26 on the last hit. Setting `shotgunPelletHitAnimation: -1` leaves only frame 26. |
+| Cosmetic changes | Swapping trails and using a sound list preserves hits, damage, firing XP, TU, duration, off-map flag and deaths across matched bursts with zero, one and seven pellets. |
 
 To check presentation, play a normal build with ShotgunTest enabled. Fire towards a
 wall at an angle so some pellets land earlier than others. Watch the later trails as
-the first hits animate. Listen for quiet early impacts and one normal final impact
-with stereo enabled and disabled. The headless test cannot judge appearance or loudness.
+the first hits animate. The supplied mod uses laser flashes and up to two quiet
+cannon impacts followed by one normal rifle hit. Try it with stereo enabled
+and disabled. The automated checks count samples by pausing the
+dummy audio driver and inspecting the mixer channels. They cannot judge appearance or loudness.
 
 ## Additional validation on the pinned revision
 
