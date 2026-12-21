@@ -2,10 +2,15 @@
 
 **Shotgun pellets in flight, for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
 
-[shotgun.patch](shotgun.patch) brings the shotgun flight and impact behaviour from
-[OpenXcom3D](https://github.com/b0realis/OpenXcom3D) to OXCE's isometric battlescape.
-Each pellet can hit independently, even if the aimed pellet flies off the map.
-The patch needs no OpenXcom3D files, new rules or save conversion.
+[shotgun.patch](shotgun.patch) brings independent pellet flight from
+[Oxce3D](https://github.com/b0realis/OpenXcom3D) to OXCE's isometric battlescape.
+It also implements Yankes's proposal for special pellets. A mod can put a blast
+or spawn effect on all pellets, just the aimed pellet, or any number in between.
+The patch needs no Oxce3D files or save conversion.
+
+**Upgrading from Linux Test 2?** This source patch changes the default for
+multi-pellet ammunition. Review shells with a blast radius or spawn effect before
+using them in a campaign. The previous binary does not implement these rules.
 
 **[Install the shotgun patch on a clean OXCE checkout](INSTALL.md)** · Linux, macOS and Windows
 
@@ -15,33 +20,82 @@ The patch needs no OpenXcom3D files, new rules or save conversion.
 
 ## What changes in play
 
-In stock OXCE the aimed pellet travels instantly. The game traces the other pellets
-when that first pellet lands. If it leaves the map, the other pellets never get a chance to hit.
+All pellets leave the muzzle together. Each follows its own path and can hit
+even if the aimed pellet leaves the map. A short path can finish while the rest
+of the shell is still in flight. Changing playback speed or skipping the flight
+preserves the order of impacts.
 
-With this patch a direct-damage shell with at least two pellets launches all its paths together.
-Each visible pellet uses OXCE's projectile art, speed and shadow. Shorter paths can hit
-while the rest of the shell is still flying. By default, up to four early impacts play
-quietly, followed by the normal impact sound. Skipping preserves the order of the hits.
+**Can two pellets get through one wall?** Suppose the first pellet knocks a
+hole in a wall. A special pellet reaching that voxel later can fly through
+the hole. An ordinary pellet stops where the wall stood. If both reach it at
+the same time, both stop, even if the first damage roll destroys the wall.
+Neither type passes through intact cover or a unit.
 
-The weapon still spends the usual ammo and time units. The aimed pellet keeps its original
-range and experience rules. Extra pellets use their own travelled distances and share OXCE's
-extra-pellet XP cap. Single-pellet shells and area-damage shells keep their instant travel.
-Invisible trails still resolve hits.
+The weapon spends the usual ammo and time units. OXCE still calculates armour,
+damage, casualties and XP. The aimed pellet keeps its own XP. All extra pellets
+together can earn at most one more point per stat, as in OXCE.
 
 ## Shotgun rules for modders
 
-For one sound and one trail across the shell, use OXCE's existing **`hitSound`**
-and **`bulletSprite`**. Linux Test 2 adds five optional ammo rules. Existing mods
-need no edits. The last impact still uses `hitSound` and `hitAnimation`, even when
-an extra pellet lands last. If only one pellet hits, you hear just the normal hit.
+Set **`shotgunSpecialPellets`** on the ammo. The count includes the aimed pellet.
+The first N pellets in launch order are special. A miss spends its slot. A
+special pellet only explodes if the ammo has a blast radius. Ordinary pellets
+still use the ammo's damage type and power for a direct hit.
+
+| Goal | Rules for a ten-pellet shell |
+| --- | --- |
+| All ten can exploit a breach and carry configured effects | Omit `shotgunSpecialPellets` or set it to `-1`. Larger counts stop at ten. |
+| Approximate the original OXCE aimed pellet's exclusive payload | Set `shotgunSpecialPellets: 1`. The other nine still fly and deal direct damage. |
+| Three explosive pellets and seven direct-damage pellets | Set `shotgunSpecialPellets: 3` on explosive ammunition. |
+| Fixed paths like Oxce3D's **Shotgun pellets in flight** for ordinary buckshot | Use direct damage and `shotgunSpecialPellets: 0`. Every path stays fixed. No pellet explodes or spawns anything. |
+
+On the pinned OXCE revision only direct-damage shells trace extra pellets,
+and only after an aimed hit on the map. For **one explosion and no extra
+hits** use `shotgunPellets: 1` on explosive ammo. For direct buckshot, setting
+one special pellet approximates the old division of roles. It keeps independent
+flight and the fix for missed aimed pellets. A one-pellet shell without an
+override still uses OXCE's instant path.
+
+### Mixed shell example
+
+This UFO test changes the rifle clip. Use a disposable profile. Power and radius
+apply to each blast, so ten full-power blasts can be much stronger than one.
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    shotgunPellets: 10
+    shotgunSpecialPellets: 3  # Aimed pellet and two others
+    damageType: 3             # UFO high explosive
+    power: 18
+    blastRadius: 2
+    hitAnimation: 0           # Blast frames in X1.PCK
+    shotgunPelletHitAnimation: 26  # Direct impact frames in SMOKE.PCK
+    # Optional. Each special hit tries once after the whole shell lands.
+    # spawnUnit: STR_SECTOID_SOLDIER
+    # spawnUnitChance: 100
+```
+
+Unit and item spawns use OXCE's normal chance, faction and placement rules.
+Each eligible impact records its own location. All the shell's damage finishes
+before any of its spawns appear, so even overlapping blasts cannot hurt those
+new units. The next shell in an auto burst can hit them. Other hazards and
+terrain chain reactions still use OXCE's rules.
+
+### Sound and graphics
+
+Use OXCE's `bulletSprite` and `hitSound` for the whole shell. These five optional
+rules customize the spread. Each blast gets one large animation. A direct hit
+from area ammo needs a separate small impact frame because the two effects
+use different sprite sheets.
 
 | Optional ammo rule | What it changes | If omitted |
 | --- | --- | --- |
 | `shotgunPelletSprite` | Trail for each extra pellet. Uses the same projectile index as `bulletSprite`. | Inherit the ammo's normal trail, then the weapon's. `-1` also restores this fallback. |
-| `shotgunPelletSound` | Quiet early impacts. Use one sound ID, a list such as `[13, 19]`, or `-1` to silence them. | Use the ammo's `hitSound`. |
+| `shotgunPelletSound` | Quiet early impacts. Use one sound ID, a list such as `[13, 19]`, or `-1` to silence them. | Use the normal impact or explosion sound. |
 | `shotgunPelletVolume` | Combined volume for early sounds, from 0 to 100 percent. Zero silences them. | 50 |
 | `shotgunPelletSoundLimit` | Maximum early sounds per shell, from 0 to 8. Zero disables them. | 4 |
-| `shotgunPelletHitAnimation` | First frame in `SMOKE.PCK` for early hits. Set `-1` to hide early flashes. Uses the ammo's `hitAnimFrames` and `explosionSpeed`. | Use the ammo's `hitAnimation`. |
+| `shotgunPelletHitAnimation` | First frame in `SMOKE.PCK` for early hits. Set `-1` to hide early flashes. Uses the ammo's `hitAnimFrames` and `explosionSpeed`. | Use the ammo's `hitAnimation` for direct ammo. No small flash for area ammo. |
 
 The [UFO test mod](test-mod/ShotgunTest/Ruleset/shotgun_test.rul) keeps the aimed
 pellet's rifle trail and gives the other six pistol trails. Early hits use a laser
@@ -63,9 +117,9 @@ The sprite follows the pellet from launch. Sound and flashes follow impact order
 The engine bounds volume and sound count to the ranges above. It divides the volume
 at launch by the smaller of the limit and the number of extra pellets. A miss
 doesn't make the remaining impacts louder. Each shell in a burst starts fresh.
-The overrides apply to direct-damage multi-pellet shots only. OXCE resolves mod
+The final hit uses its regular sound. OXCE resolves mod
 resource offsets and underwater assets as usual. The Ufopaedia's **Stats for Nerds**
-debug view lists the overrides under Sprites, Sounds and Animations.
+debug view shows the effective special count and presentation settings.
 
 ### Other OXCE controls
 
@@ -109,20 +163,24 @@ Keep `shotgunPellets: 7`. Disable the test mod before returning to normal play.
 
 ## How a shell works
 
-1. **Aim.** `ProjectileFlyBState::createPellets` traces every path before the first hit can
-   alter the terrain. Mode 0 aims at the original target with successively lower accuracy.
-   Mode 1 spreads around the aimed pellet's endpoint using the weapon's choke.
-2. **Choose the last impact.** OXCE follows one projectile. The last pellet due to land
-   on the map fills that role, with the aimed pellet winning ties. When every pellet
-   misses, the longest miss ends the shot. That projectile owns the other paths.
-3. **Fly.** `moveProjectiles` advances the paths in the same order during normal and skipped
-   playback. The map checks visibility separately for each path and draws only the part of
-   each trail that belongs on the current tile.
-4. **Land.** `hitPellet` sends early impacts to OXCE's tile engine. The final hit uses
-   `ExplosionBState` so the usual casualty, stun and end-of-shot handling runs once.
-   The small `BattleUnit` helper keeps the aimed pellet outside the cap even if it lands early.
-   Early impacts use OXCE's separate cosmetic random stream so choosing sound
-   variations cannot change the next pellet's damage. Mono playback respects attenuation.
+1. **Launch.** `createPellets` assigns roles and rolls each path once. Mode 0
+   uses the original target with successively lower accuracy. Mode 1 groups
+   around the aimed endpoint using the weapon's choke. The camera follows
+   the hit nearest the aim point. Each trail gets its own visibility check.
+2. **Schedule.** `advancePellets` compares squared muzzle-to-contact distances.
+   At equal speed this orders straight paths without rounding to frames. It
+   checks every contact at the same distance before rolling damage in launch
+   order. Playback controls how many groups run per tick.
+3. **Check cover.** `recheckTerrain` tests a special pellet's original terrain
+   voxel when it is due. Only an empty voxel triggers another trace along the
+   original ray. The new contact must be farther away. No new accuracy roll,
+   unit penetration or armour bypass is involved. Curved shots keep their
+   original stops.
+4. **Resolve.** `hitPellet` reads the path endpoint and full path length
+   independently of the animation cursor. It calls OXCE's `TileEngine::hit`
+   or `TileEngine::explode`. Sound variants and vapour use cosmetic randomness.
+   One `ExplosionBState` handles casualties, weapon lowering and pending spawns
+   for the shell. The next shot starts with a fresh budget.
 
 Planning the spread before damage can change random-number order and results relative
 to stock OXCE. The comparison below measures a specific failure at the map edge.
@@ -138,9 +196,11 @@ Both builds used the same 48 seeds per mode. The aimed pellet left the map in th
 | Standard spread, mode 0 | 0 / 25 | 11 / 25 |
 | Mode 1, spread 65 and choke 80 | 0 / 25 | 10 / 25 |
 
-The [optional regression checks](tests/README.md) also compare snap shots, bursts,
-skipped flight and a lethal hit by a secondary pellet. They run in a temporary profile
-with original UFO data, the supplied test mod and dummy SDL video and audio drivers.
+In a tight seven-pellet group fired at a destructible wall, stock OXCE scored
+six hits behind it. The patch scored zero for simultaneous contacts. In a wider
+spread the later third pellet reached the rear target only when special.
+The [regression checks](tests/README.md) use actual UFO data. They also compare
+combat RNG, damage, XP, burst costs, splash damage, spawns and presentation.
 
 ## Licence
 

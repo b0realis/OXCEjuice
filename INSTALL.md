@@ -1,7 +1,7 @@
 # Add shotgun pellets to a clean OXCE build
 
 This guide builds **OpenXcom Extended 8.7.1** with the [shotgun patch](shotgun.patch).
-It changes how direct-damage shotgun pellets fly and land. The game keeps its
+It adds independent pellet flight and per-pellet effects. The game keeps its
 isometric view. No OpenXcom3D installation or save conversion is required.
 
 **Already building OXCE?** Put the `OXCEjuice` folder beside your clean checkout.
@@ -66,15 +66,16 @@ git diff --stat
 ```
 
 `git diff --check` should print nothing. On the tested revision the summary
-lists **ten files**.
+lists **13 files**.
 
 | Files under `src/` | Purpose |
 | --- | --- |
 | `Battlescape/ProjectileFlyBState.cpp` and `.h` | Trace each pellet, advance the flight and resolve hits in order. |
-| `Battlescape/Projectile.h` | Keep the other paths with the projectile that finishes the shot. |
+| `Battlescape/Projectile.cpp` and `.h` | Track flight distance and recheck cleared terrain without rerolling aim. |
+| `Battlescape/ExplosionBState.cpp` and `.h` | Finish casualties and spawn attempts once all impacts have resolved. |
 | `Battlescape/Map.cpp` and `.h` | Draw visible trails and their shadows. |
 | `Engine/Sound.cpp` | Keep early impacts quiet in mono. |
-| `Mod/RuleItem.cpp` and `.h` | Load and validate the five optional pellet rules. |
+| `Mod/RuleItem.cpp` and `.h` | Load and validate the special count and five presentation rules. |
 | `Savegame/BattleUnit.h` | Preserve the aimed pellet's XP when it lands early. |
 | `Ufopaedia/StatsForNerdsState.cpp` | Show the overrides alongside OXCE's existing properties in debug mode. |
 
@@ -166,18 +167,20 @@ paths keep the test settings, mods and saves separate from your campaign.
 
 ![Seven rifle pellets crossing the battlescape in the test mod](pictures/after.png)
 
-The Test 2 mod uses different trails and laser flashes for easy comparison.
+The included mod uses different trails and laser flashes for easy comparison.
 To try the defaults, comment out the five lines below `shotgunPellets: 7`
 in `ShotgunTest/Ruleset/shotgun_test.rul` and restart.
 Set `shotgunPelletSoundLimit: 0` to hear just the final hit. See the
 [shotgun rules](README.md#shotgun-rules-for-modders) for more examples.
 Disable the test mod after the check.
-An existing mod with multi-pellet ammunition needs no changes. For repeatable
+Review any multi-pellet ammo with a blast radius or spawn effect before playing.
+Each pellet now carries those effects by default. Use `shotgunSpecialPellets: 1`
+to reserve them for the aimed pellet, or `0` for fixed direct hits. For repeatable
 comparisons, see the [automated test instructions](tests/README.md).
 
 ## 5. Undo the patch
 
-Keep the exact patch you applied. If the ten files are still as patched,
+Keep the exact patch you applied. If the source files are still as patched,
 run the following from `OpenXcom`. Stop if the reverse check reports an error.
 
 ```sh

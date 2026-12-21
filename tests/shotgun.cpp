@@ -22,6 +22,7 @@
 #include "Battlescape/Projectile.h"
 #include "Battlescape/ProjectileFlyBState.h"
 #include "Battlescape/TileEngine.h"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -59,10 +60,35 @@ static int playing(Mod *mod, int id)
 	return count;
 }
 
+// Use a destructible west wall from this battle's terrain. A replacement
+// rubble tile may remain after the shot, so compare against the original.
+static MapData *placeWall(SavedBattleGame *battle, Position start, Position end, Tile *wall)
+{
+	auto *engine = battle->getTileEngine();
+	for (int i = 0; i < battle->getMapSizeXYZ(); ++i)
+	{
+		auto *sample = battle->getTile(i);
+		auto *part = sample->getMapData(O_WESTWALL);
+		if (!part || part->isDoor() || part->isUFODoor() || part->getArmor() >= 100 || !part->getLoftID(6))
+			continue;
+		int id, set;
+		sample->getMapData(&id, &set, O_WESTWALL);
+		wall->setMapData(part, id, set, O_WESTWALL);
+		engine->voxelCheckFlush();
+		std::vector<Position> path;
+		if (engine->calculateLineVoxel(start.toVoxel() + Position(8,8,15), end.toVoxel() + Position(8,8,12),
+				true, &path, battle->getSelectedUnit()) == V_WESTWALL)
+			return part;
+	}
+	throw std::runtime_error("missing test wall");
+}
+
 int main(int argc, char **argv) try
 {
 	CrossPlatform::processArgs(argc, argv);
 	require(Options::init(), "options");
+	if (setting("TEST_SPEED"))
+		Options::battleFireSpeed = setting("TEST_SPEED");
 	Options::useOpenGL = Options::fullscreen = false;
 	Options::baseXGeoscape = Options::baseXBattlescape = Options::displayWidth = Options::baseXResolution = 640;
 	Options::baseYGeoscape = Options::baseYBattlescape = Options::displayHeight = Options::baseYResolution = 400;
@@ -137,6 +163,40 @@ int main(int argc, char **argv) try
 	rifle.setAmmoForSlot(0, &ammo);
 	require(rifle.getAmmoForAction(BA_SNAPSHOT) == &ammo, "loading clip");
 
+	Tile *wall = battle->getTile(start + Position(5, 0, 0));
+	MapData *barrier = nullptr;
+	if (setting("TEST_WALL"))
+	{
+		barrier = placeWall(battle, start, end, wall);
+		Options::forceFire = true;
+		game.setCtrlPressedFlag(true);
+	}
+
+	// A neighbour outside the tight line of fire distinguishes actual splash
+	// damage from a big impact sprite with no area effect.
+	BattleUnit *neighbour = nullptr;
+	if (setting("TEST_PAYLOAD"))
+	{
+		for (auto *unit : *battle->getUnits())
+		{
+			if (unit != actor && unit != target && !unit->isOut() && unit->getArmor()->getSize() == 1)
+			{
+				neighbour = unit;
+				break;
+			}
+		}
+		require(neighbour && battle->setUnitPosition(neighbour, end + Position(0, 1, 0)), "splash placement");
+	}
+	// A casualty can add unrelated items, including a body, to the battle.
+	const auto *spawnItem = mod->getItem("STR_SMOKE_GRENADE", true);
+	const auto countItems = [&]()
+	{
+		auto &items = *battle->getItems();
+		return std::count_if(items.begin(), items.end(), [&](const BattleItem *item)
+		{
+			return item->getRules() == spawnItem;
+		});
+	};
 	const bool burst = setting("TEST_BURST"), skip = setting("TEST_SKIP");
 	const char *trail = std::getenv("TEST_TRAIL");
 	const bool checkSounds = std::getenv("TEST_SOUND_22") && setting("TEST_SOUND_22") >= 0;
@@ -168,16 +228,19 @@ int main(int argc, char **argv) try
 			SDL_PauseAudio(1);
 			Mix_HaltChannel(-1);
 		}
-		RNG::setSeed(10001 + n);
+		const int neighbourHP = neighbour ? neighbour->getHealth() : 0;
+		const auto oldUnits = battle->getUnits()->size();
+		const auto oldItems = countItems();
+		RNG::setSeed(10001 + setting("TEST_OFFSET") + n);
 		queue->statePushFront(new ProjectileFlyBState(queue, action));
 		require(map->getProjectile(), "rifle did not fire");
 		if (trail && *trail)
 			require(map->getProjectile()->getParticle(0) == mod->getItem(trail, true)->getBulletSprite(),
-			        "wrong trail on the finishing pellet");
+			        "wrong trail on the camera pellet");
 		// On unpatched OXCE the map always follows the lead pellet.
 		const Position last = map->getProjectile()->getPosition(100000).toTile();
 		const bool missed = !battle->getTile(last);
-		int ticks = 0, frames = 0;
+		int ticks = 0, frames = 0, blasts = 0;
 		while (!queue->getStates().empty())
 		{
 			require(++ticks < 500, "state queue stalled");
@@ -191,8 +254,14 @@ int main(int argc, char **argv) try
 					queue->getStates().front()->cancel();
 			}
 			queue->handleState();
-			// In the tight test group all paths end on the same tick. The last
-			// sprite belongs to ExplosionBState, even with custom early art.
+			// Fast-forwarded shells expose all impact sprites before their first animation tick.
+			if (flying && !map->getProjectile() && setting("TEST_PAYLOAD"))
+			{
+				for (const auto *effect : *map->getExplosions())
+					blasts += effect->isBig();
+				map->draw();
+			}
+			// The final direct hit keeps the normal ammo art.
 			if (checkSounds && flying && !map->getProjectile())
 			{
 				const auto &hits = *map->getExplosions();
@@ -217,9 +286,19 @@ int main(int argc, char **argv) try
 		const int gained = actor->getExpStats()->firing - xp;
 		require(gained <= (burst ? 6 : 2), "pellet XP cap exceeded");
 		require(strikes <= std::max(1, clip->getShotgunPellets()) * (burst ? 3 : 1), "duplicate hits");
+		for (size_t i = oldUnits; i < battle->getUnits()->size(); ++i)
+		{
+			auto *spawn = battle->getUnits()->at(i);
+			require(spawn->getHealth() == spawn->getBaseStats()->health && !spawn->getStunlevel(),
+				"spawn was hurt by its own shell");
+		}
 		std::cout << strikes << ' ' << hp - target->getHealth() << ' ' << gained << ' '
 			<< tu - actor->getTimeUnits() << ' ' << frames << ' ' << missed << ' '
-			<< (target->isOut() && target->getHealth() <= 0) << '\n';
+			<< (target->isOut() && target->getHealth() <= 0) << ' '
+			<< (barrier && wall->getMapData(O_WESTWALL) != barrier) << ' '
+			<< blasts << ' ' << battle->getUnits()->size() - oldUnits << ' '
+			<< countItems() - oldItems << ' '
+			<< (neighbour ? neighbourHP - neighbour->getHealth() : 0) << ' ' << RNG::getSeed() << '\n';
 	}
 	rifle.moveToOwner(nullptr);
 	rifle.setAmmoForSlot(0, nullptr);

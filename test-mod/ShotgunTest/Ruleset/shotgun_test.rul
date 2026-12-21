@@ -1,9 +1,30 @@
 items:
   - type: STR_RIFLE_CLIP
     shotgunPellets: 7
-    # Test 2 demo. Comment out these five lines to compare with the defaults.
+    # Presentation demo. Comment out these five lines to compare with the defaults.
     shotgunPelletSprite: 1        # Pistol trails alongside the rifle trail
     shotgunPelletSound: 13        # Heavy cannon impacts before the final rifle hit
     shotgunPelletVolume: 35       # Combined percentage for early hits
     shotgunPelletSoundLimit: 2    # At most two early sounds per shell
     shotgunPelletHitAnimation: 36 # Laser flashes make early hits easy to spot
+
+    # Choose one count or leave all commented for the default (all special).
+    # Roles follow launch order. An aimed miss loses its payload.
+    # shotgunSpecialPellets: 0  # Oxce3D-style direct buckshot, all stops fixed.
+    # shotgunSpecialPellets: 1  # Only the aimed pellet has the old OXCE payload.
+    # shotgunSpecialPellets: -1 # Every pellet can use a hole opened earlier.
+
+    # Mixed example. Replace the fields beneath STR_RIFLE_CLIP with these fields.
+    # The first three pellets can explode. The other seven deal direct damage.
+    # shotgunPellets: 10
+    # shotgunSpecialPellets: 3
+    # damageType: 3
+    # power: 18
+    # blastRadius: 2
+    # hitAnimation: 0               # Explosion art in X1.PCK
+    # shotgunPelletHitAnimation: 26 # Direct impacts in SMOKE.PCK
+
+    # Optional on either shell. Only special hits try to spawn a unit.
+    # Placement happens after the last impact, protecting it from this shell.
+    # spawnUnit: STR_SECTOID_SOLDIER
+    # spawnUnitChance: 100
