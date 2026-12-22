@@ -1486,7 +1486,7 @@ index e2d38c7..cc7aaa8 100644
  		{
  			if (!Mix_SetPosition(chan, angle, distance))
 diff --git a/src/Mod/RuleItem.cpp b/src/Mod/RuleItem.cpp
-index 41a6ee4..b486c57 100644
+index 41a6ee4..c0039e3 100644
 --- a/src/Mod/RuleItem.cpp
 +++ b/src/Mod/RuleItem.cpp
 @@ -350,7 +350,9 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
@@ -1512,10 +1512,10 @@ index 41a6ee4..b486c57 100644
  	mod->loadSoundOffset(_type, _explosionHitSound, reader["explosionHitSound"], "BATTLE.CAT");
  
  	mod->loadSpriteOffset(_type, _hitAnimation, reader["hitAnimation"], "SMOKE.PCK");
-+	if (const auto node = reader["shotgunPelletHitAnimation"])
++	if (const auto hitFrame = reader["shotgunPelletHitAnimation"])
 +	{
 +		int frame = Mod::NO_SURFACE;
-+		mod->loadSpriteOffset(_type, frame, node, "SMOKE.PCK");
++		mod->loadSpriteOffset(_type, frame, hitFrame, "SMOKE.PCK");
 +		_shotgunPelletHitAnimation.setValue(frame);
 +	}
  	mod->loadSpriteOffset(_type, _hitMissAnimation, reader["hitMissAnimation"], "SMOKE.PCK");
@@ -1539,9 +1539,9 @@ index 41a6ee4..b486c57 100644
 +	//   shotgunNormalDamageType: 1, shotgunNormalPower: 12.
 +	// Omit either override to inherit the ammo's type (including damageAlter)
 +	// or power. -1 clears that field when a parent item already set it.
-+	if (const auto& node = reader["shotgunNormalDamageType"])
++	if (const auto& ordinaryType = reader["shotgunNormalDamageType"])
 +	{
-+		const int id = node.readVal<int>();
++		const int id = ordinaryType.readVal<int>();
 +		if (id < -1 || id >= DAMAGE_TYPES)
 +			throw Exception("Invalid shotgunNormalDamageType for " + _type);
 +		_shotgunNormalDamageType = id == -1 ? nullptr : mod->getDamageType(static_cast<ItemDamageType>(id));
