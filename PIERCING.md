@@ -119,6 +119,34 @@ armour rules, resistance and scripts remain in charge of the damage done.
   delivers one payload there. Otherwise all pellets leave the same waypoint
   and each special pellet inherits the remaining budget.
 
+### A 25-power shot against 30 armour
+
+A larger `piercePowerCap` alone cannot force a crossing. First the terrain
+roll must reach 30. Then the projectile needs power left after paying the
+wall cost. Here is a controlled example using existing OXCE damage settings.
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    power: 25
+    pierceType: 1
+    piercePowerCap: 30
+    pierceKeepWalls: true
+    damageAlter:
+      RandomType: 3         # Flat damage for this example
+      TileDamageMethod: 2   # Use that damage for terrain too
+      ToTile: 1.2           # 25 × 1.2 reaches the wall's 30 armour
+```
+
+The wall costs 25 budget points (30 divided by 1.2), leaving five for
+the target. In a one-wall UFO test, all five shots crossed and each dealt
+four HP after armour. The panel still had 30 armour after the fifth hit.
+With the default budget of 25, each shot stopped. With `ToTile: 1.0`,
+even a budget of 100 failed the flat terrain roll.
+
+The 20% increase applies to other terrain too and varies with the shot's
+power. Repeated punctures leave cosmetic marks. Armour stays unchanged.
+
 ### Explosive penetrator
 
 ```yaml

@@ -23,36 +23,46 @@ class Shot(NamedTuple):
     splash: int
     stun: int
     seed: int
+    throwing: int
 
 
 def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, lethal=False,
         extra="", trail="", sounds=None, stereo=False, hit_frame=26, speed=0, wall=False,
-        offset=0, payload=False, scene=""):
+        offset=0, payload=False, scene="", drums=0, timings=None,
+        weapon="STR_RIFLE", ammo="STR_RIFLE_CLIP", master="xcom1"):
     # Both builds get identical rules, including a non-default choke for mode 1.
     clip = f"    shotgunPellets: {count}\n    shotgunBehavior: {mode}\n"
     clip += extra
-    if lethal:
-        clip += "    power: 250\n"
     if mode:
         clip += "    shotgunSpread: 65\n  - type: STR_RIFLE\n    shotgunChoke: 80\n"
-    rules.write_text("items:\n  - type: STR_RIFLE_CLIP\n" + clip)
+    rules.write_text(f"items:\n  - type: {ammo}\n" + clip)
     env = dict(os.environ, HOME=str(profile), XDG_DATA_HOME=str(profile),
                XDG_CONFIG_HOME=str(config), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
+               TEST_WEAPON=weapon, TEST_AMMO=ammo, TEST_DRUMS=str(drums), TEST_TIMING=str(int(timings is not None)),
                TEST_SPEED=str(speed), TEST_WALL=str(int(wall)), TEST_OFFSET=str(offset),
                TEST_SCENE=scene, TEST_PAYLOAD=str(int(payload)), TEST_COUNT=str(count), TEST_SHOTS=str(shots), TEST_NEAR=str(int(near)),
                TEST_SKIP=str(int(skip)), TEST_BURST=str(int(burst)), TEST_LETHAL=str(int(lethal)))
     env.update(TEST_TRAIL=trail, TEST_STEREO=str(int(stereo)), TEST_HIT_FRAME=str(hit_frame),
                TEST_SOUND_22=str(sounds[0] if sounds else -1), TEST_SOUND_13=str(sounds[1] if sounds else -1))
     command = [exe, "-data", str(exe.parent) + "/", "-user", str(profile) + "/",
-               "-config", str(config) + "/", "-master", "xcom1"]
+               "-config", str(config) + "/", "-master", master]
     output = subprocess.check_output(command, cwd=exe.parent, env=env, text=True, timeout=90)
-    rows = [Shot(*map(int, row.split())) for row in output.splitlines()]
+    rows = []
+    for line in output.splitlines():
+        if timings is not None and line.startswith("shot_ns "):
+            timings.append(int(line.split()[1]))
+        else:
+            rows.append(Shot(*map(int, line.split())))
+    if timings is not None and len(timings) != shots:
+        raise RuntimeError("Missing shot timings")
     if len(rows) != shots:
         raise RuntimeError(f"Expected {shots} results, got {len(rows)}")
     return rows
 
 
 def compare(normal, skipped):
+    if len(normal) != len(skipped):
+        raise RuntimeError("Unequal sample counts")
     for seed, (a, b) in enumerate(zip(normal, skipped), 10001):
         if a._replace(frames=b.frames) != b:
             raise RuntimeError(f"Comparison failed for seed {seed}: {a} vs {b}")
@@ -182,6 +192,7 @@ def check_blast_targets(patched):
         ("large", 3, 1, 55, 2, 135, 0, 2),
         ("large", 3, 3, 55, 2, 163, 0, 2),
         ("large", 10, 3, 55, 2, 505, 0, 2),
+        ("raisedReaper", 10, 3, 55, 2, 505, 0, 2),
         # Radius 4 reaches the Reaper's far corner first. Its near side must
         # still set the damage, exactly as it does at radius 3.
         ("flank", 2, 1, 55, 2, 108, 0, 2),
@@ -210,7 +221,55 @@ def check_chain(patched):
     # Target is behind both panels. Only the terrain blast should reach it.
     if not played[0].broken or played[0].hits or played[0].damage <= 0:
         raise RuntimeError(f"Unexpected terrain chain: {played[0]}")
-    print("Secondary terrain blast and queue cleanup passed")
+    # The target is outside the first drum's blast. Only a chain can reach it.
+    for drums in (1, 2, 3):
+        case = dict(drums=drums, shots=1, extra=extra)
+        played = run(patched, speed=2, **case)
+        compare(played, run(patched, skip=True, **case))
+        hit = played[0]
+        if hit.hits or not hit.broken or bool(hit.damage) != (drums > 1):
+            raise RuntimeError(f"Unexpected result with {drums} drums: {hit}")
+    print("Explosive panels, UFO drums and queue cleanup passed")
+
+
+def check_interactions(exe, count, piercing):
+    """Drive the same lane with pellets, a single penetrator or a mixed shell."""
+    def fire(scene, power=10, cap=10, extra="", **options):
+        ruleset = (f"    power: {power}\n    shotgunSpecialPellets: 1\n    shotgunSpread: 0\n"
+                   f"    pierceType: {int(piercing)}\n    piercePowerCap: {cap}\n"
+                   "    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n"
+                   "  - type: STR_RIFLE\n    accuracySnap: 500\n" + extra)
+        case = dict(count=count, shots=1, scene=scene, extra=ruleset, **options)
+        played = run(exe, speed=2, **case)
+        compare(played, run(exe, skip=True, **case))
+        return played[0]
+
+    # Replacing a weak wall at the same voxel must invalidate its old armour.
+    wall = fire("replace", wall=True)
+    fall = fire("fall")
+    if wall.broken or wall.hits or fall.hits or fall.splash != (28 if count else 9):
+        raise RuntimeError(f"Missed change during flight: {wall}, {fall}")
+
+    # A true friendly is distinct from a mind-controlled hostile. No credit
+    # for the former, even if killed behind a hostile by the same round.
+    ally = fire("friendly", power=125, cap=125, near=True, lethal=True)
+    if not ally.killed or ally.xp:
+        raise RuntimeError(f"Friendly casualty: {ally}")
+    if piercing:
+        line = fire("allyKill", power=125, cap=500, near=True)
+        if not line.killed or line.splash != 30 or line.xp != 1:
+            raise RuntimeError(f"Mixed casualties: {line}")
+
+    # Use OXCE's two-stat training and the actual awardExperience script.
+    # Aimed pellet credit survives. Extras share one more point per stat.
+    for percent in (0, 100, 200):
+        script = ("    experienceTrainingMode: 10\narmors:\n  - type: SECTOID_ARMOR0\n"
+                  f"    scripts:\n      awardExperience: return {percent};\n")
+        hit = fire("training", power=20, cap=120, near=True, extra=script)
+        expected = int(percent > 0) + (percent // 100 if count else 0)
+        if hit.hits != (count or 1) or (hit.xp, hit.throwing) != (expected, expected):
+            raise RuntimeError(f"Unexpected scripted XP at {percent}%: {hit}")
+    print("Mid-flight replacement, collapse, friendly casualties and scripted XP passed")
 
 
 def check_normal_pellets(patched):
@@ -468,6 +527,12 @@ def check_piercing(stock, shotgun, piercing, both):
     expect(fire(both, count=1, special=0), hits=0)
     expect(fire(both, count=1, special=1), hits=1, damage=19, xp=1)
     expect(fire(both, count=3, special=1, burst=True), hits=7, xp=5)
+    # First shell opens the lane for the next two. Only the special pellet
+    # pierces on AP contact and carries the HE payload. XP is 1 + 2 + 2.
+    mixed = ("    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n"
+             "    pierceAOEDamageType: 1\n    shotgunNormalDamageType: 1\n")
+    expect(fire(both, count=3, special=1, burst=True, cap=125, power=35, ammo=mixed),
+           broken=1, hits=7, damage=263, xp=5, tu=22)
     # A penetrator crosses the first wall before the waypoint. The final
     # spread starts there, with the carrier's remaining power and one TU cost.
     expect(fire(both, "guided", count=3, special=1), hits=1, damage=19, tu=50, xp=1)
@@ -503,7 +568,7 @@ def check(stock, patched):
             case = dict(mode=mode, near=True, burst=burst, shots=16 if burst else 48)
             compare(run(patched, **case), run(patched, skip=True, **case))
         print(f"Mode {mode} passed, {rescued} off-map misses recovered")
-    lethal = dict(lethal=True, shots=1)
+    lethal = dict(lethal=True, shots=1, extra="    power: 250\n")
     original, fixed = run(stock, **lethal)[0], run(patched, **lethal)[0]
     if not original.off_map or original.hits or not fixed.killed:
         raise RuntimeError("Secondary pellet failed to resolve a fatal hit")
@@ -517,23 +582,32 @@ def check(stock, patched):
     check_payloads(stock, patched)
 
 
+def setup_profile(folder, ufo):
+    global profile, config, rules
+    profile = Path(folder)
+    config = profile / "config"
+    config.mkdir()
+    (profile / "UFO").symlink_to(ufo, target_is_directory=True)
+    mod = profile / "mods/ShotgunTest"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "test-mod/ShotgunTest", mod)
+    rules = mod / "Ruleset/shotgun_test.rul"
+    (config / "options.cfg").write_text(
+        "mods:\n  - active: true\n    id: xcom1\n  - active: true\n    id: ShotgunTest\n")
+    return mod
+
+
 if __name__ == "__main__":
     if len(sys.argv) not in (4, 6):
         sys.exit("Usage: check.py STOCK_TEST SHOTGUN_TEST UFO_DIRECTORY [PIERCING_TEST BOTH_TEST]")
     stock, patched, ufo, *optional = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
     with tempfile.TemporaryDirectory() as tmp:
-        profile = Path(tmp)
-        config = profile / "config"
-        config.mkdir()
-        (profile / "UFO").symlink_to(ufo, target_is_directory=True)
-        mod = profile / "mods/ShotgunTest"
-        shutil.copytree(Path(__file__).resolve().parents[1] / "test-mod/ShotgunTest", mod)
-        rules = mod / "Ruleset/shotgun_test.rul"
-        (config / "options.cfg").write_text(
-            "mods:\n  - active: true\n    id: xcom1\n  - active: true\n    id: ShotgunTest\n")
+        setup_profile(tmp, ufo)
         check(stock, patched)
+        check_interactions(patched, 3, False)
         if optional:
             piercing, both = optional
             check(stock, both)
             check_piercing(stock, patched, piercing, both)
             check_combined_wall(both)
+            check_interactions(piercing, 0, True)
+            check_interactions(both, 3, True)

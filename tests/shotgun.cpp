@@ -7,6 +7,7 @@
 #include "Menu/NewBattleState.h"
 #include "Mod/Armor.h"
 #include "Mod/MapData.h"
+#include "Mod/MapDataSet.h"
 #include "Mod/Mod.h"
 #include "Mod/RuleItem.h"
 #include "Savegame/BattleItem.h"
@@ -24,7 +25,9 @@
 #include "Battlescape/Projectile.h"
 #include "Battlescape/ProjectileFlyBState.h"
 #include "Battlescape/TileEngine.h"
+#include "Battlescape/UnitFallBState.h"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 
@@ -94,6 +97,27 @@ static MapData *placeWall(SavedBattleGame *battle, Position start, Position end,
 	throw std::runtime_error("missing test wall");
 }
 
+// Only the first drum is on the firing line. Keep the actual UFO object,
+// including its destruction replacement, armour and explosive charge.
+static MapData *placeDrums(SavedBattleGame *battle, Mod *mod, Position start, int count,
+                            std::vector<Tile*> &drums)
+{
+	auto *data = mod->getMapDataSet("XBASE2");
+	data->loadData(mod->getMCDPatch(data->getName()));
+	const int set = battle->getMapDataSets()->size();
+	battle->getMapDataSets()->push_back(data);
+	auto *drum = data->getObject(25);
+	require(drum && drum->getExplosive() == 60 && drum->getArmor() == 12, "wrong fuel drum");
+	for (int i = 0; i < count; ++i)
+	{
+		auto *tile = battle->getTile(start + Position(5 + 2 * i, i, 0));
+		tile->setMapData(drum, 25, set, O_OBJECT);
+		drums.push_back(tile);
+	}
+	battle->getTileEngine()->voxelCheckFlush();
+	return drum;
+}
+
 int main(int argc, char **argv) try
 {
 	CrossPlatform::processArgs(argc, argv);
@@ -111,7 +135,9 @@ int main(int argc, char **argv) try
 	testGame.loadMods();
 	testGame.loadLanguages();
 	auto *mod = testGame.getMod();
-	const auto *clip = mod->getItem("STR_RIFLE_CLIP", true);
+	const char *ammoName = std::getenv("TEST_AMMO");
+	const char *weaponName = std::getenv("TEST_WEAPON");
+	const auto *clip = mod->getItem(ammoName ? ammoName : "STR_RIFLE_CLIP", true);
 	require(clip->getShotgunPellets() == setting("TEST_COUNT"), "wrong clip rules");
 
 	// Use OXCE's New Battle generator, including the actual rules and map.
@@ -146,27 +172,30 @@ int main(int argc, char **argv) try
 	}
 	require(actor && target, "missing shooter or target");
 	const std::string scene = std::getenv("TEST_SCENE") ? std::getenv("TEST_SCENE") : "";
-	auto hostile = [&](const char *name)
+	auto addUnit = [&](const char *name, UnitFaction faction = FACTION_HOSTILE)
 	{
-		auto *unit = battle->createTempUnit(mod->getUnit(name, true), FACTION_HOSTILE);
+		auto *unit = battle->createTempUnit(mod->getUnit(name, true), faction);
 		unit->setTimeUnits(0);
 		battle->getUnits()->push_back(unit);
 		return unit;
 	};
 	const bool retained = scene == "exit" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
 	const bool feedback = scene == "sparks" || scene == "hidden";
+	const bool replace = scene == "replace";
 	const bool twoWalls = scene == "bothSides" || scene == "breach";
 	const bool insert = scene == "insert" || scene == "insertArc" || scene == "behind" || twoWalls;
 	const bool line = scene == "line" || scene == "wideLine" || scene == "arc"
-		|| scene == "rear" || scene == "armour" || scene == "ally";
-	if (scene == "large" || scene == "wideLine")
-		target = hostile("STR_REAPER_TERRORIST");
+		|| scene == "rear" || scene == "armour" || scene == "ally" || scene == "allyKill";
+	if (scene == "large" || scene == "raisedReaper" || scene == "wideLine")
+		target = addUnit("STR_REAPER_TERRORIST");
 	else if (line)
-		target = hostile("STR_SECTOID_SOLDIER");
+		target = addUnit("STR_SECTOID_SOLDIER");
 	const bool mixedKill = scene == "apKill" || scene == "heKill";
 	const bool twoEnemies = scene == "pair" || scene == "flank";
-	if (scene == "stairs" || twoEnemies || mixedKill)
-		target = hostile("STR_SECTOID_SOLDIER");
+	if (scene == "friendly")
+		target = addUnit("STR_SECTOID_SOLDIER", FACTION_PLAYER);
+	else if (scene == "stairs" || scene == "training" || twoEnemies || mixedKill)
+		target = addUnit("STR_SECTOID_SOLDIER");
 
 	const int edge = battle->getMapSizeX() - 1;
 	const int y = battle->getMapSizeY() / 2;
@@ -189,24 +218,31 @@ int main(int argc, char **argv) try
 				tile->setMapData(nullptr, -1, -1, part);
 		}
 	}
-	if (scene == "stairs")
+	// Raise the whole footprint. Each occupied tile must also expose the
+	// same body on the upper floor, even at the far corner of a 2x2 unit.
+	const int raised = scene == "stairs" ? 1 : scene == "raisedReaper" ? 2 : 0;
+	for (int i = 0; i < raised * raised; ++i)
 	{
-		// Raise a floor so the soldier also occupies the level above it.
 		Options::battleExplosionHeight = 3;
-		auto *floor = battle->getTile(end);
+		auto *floor = battle->getTile(end + Position(i % raised, i / raised, 0));
 		int id, set;
 		floor->getMapData(&id, &set, O_FLOOR);
-		stair = *floor->getMapData(O_FLOOR);
-		stair.setTerrainLevel(-10);
+		if (!i)
+		{
+			stair = *floor->getMapData(O_FLOOR);
+			stair.setTerrainLevel(-10);
+		}
 		floor->setMapData(&stair, id, set, O_FLOOR);
-		auto *above = battle->getTile(end + Position(0, 0, 1));
+		auto *above = battle->getTile(floor->getPosition() + Position(0, 0, 1));
 		for (auto part : {O_FLOOR, O_OBJECT, O_NORTHWALL, O_WESTWALL})
 			above->setMapData(nullptr, -1, -1, part);
 	}
 	require(battle->setUnitPosition(actor, start) && battle->setUnitPosition(target, end), "unit placement");
 	actor->setDirection(2);
-	if (scene == "stairs")
-		require(battle->getTile(end + Position(0, 0, 1))->getOverlappingUnit(battle) == target, "missing overlap");
+	for (int i = 0; i < raised * raised; ++i)
+		for (int z : {0, 1})
+			require(battle->getTile(end + Position(i % raised, i / raised, z))->getOverlappingUnit(battle)
+			        == target, "missing overlap");
 	actor->getBaseStats()->firing = 60;
 	actor->resetTimeUnitsAndEnergy();
 	target->setVisible(true);
@@ -216,7 +252,7 @@ int main(int argc, char **argv) try
 	map->getCamera()->centerOnPosition(Position(edge - 6, y, 0));
 
 	int itemId = 100000;
-	BattleItem rifle(mod->getItem("STR_RIFLE", true), &itemId), ammo(clip, &itemId);
+	BattleItem rifle(mod->getItem(weaponName ? weaponName : "STR_RIFLE", true), &itemId), ammo(clip, &itemId);
 	rifle.setSlot(mod->getInventoryRightHand());
 	rifle.moveToOwner(actor);
 	rifle.setAmmoForSlot(0, &ammo);
@@ -226,10 +262,17 @@ int main(int argc, char **argv) try
 	MapData *barrier = nullptr;
 	int wallId = -1, wallSet = -1;
 	Tile *secondary = battle->getTile(start + Position(7, 0, 0));
-	if (setting("TEST_WALL") || scene == "chain")
+	std::vector<Tile*> drums;
+	const int drumCount = setting("TEST_DRUMS");
+	if (drumCount)
+	{
+		require(drumCount > 0 && drumCount <= 3, "unexpected drum count");
+		barrier = placeDrums(battle, mod, start, drumCount, drums);
+	}
+	else if (setting("TEST_WALL") || scene == "chain")
 	{
 		barrier = placeWall(battle, start, end, wall, retained);
-		const bool solid = insert || scene == "solid" || scene == "lob";
+		const bool solid = replace || insert || scene == "solid" || scene == "lob";
 		if (scene == "plates" || retained || scene == "objective" || feedback || solid || scene == "guided")
 		{
 			int id, set;
@@ -249,6 +292,16 @@ int main(int argc, char **argv) try
 			fuel.setDieMCD(0);
 			barrier = &fuel;
 			wall->setMapData(barrier, id, set, O_WESTWALL);
+			if (replace)
+			{
+				// Initially a thin panel. It will be replaced by solid terrain
+				// at the very same voxel after the trajectory has been rolled.
+				stair = fuel;
+				stair.setArmor(5);
+				wall->setMapData(&stair, id, set, O_WESTWALL);
+				wallId = id;
+				wallSet = set;
+			}
 			if (!solid)
 				secondary->setMapData(barrier, id, set, O_WESTWALL);
 		}
@@ -282,7 +335,9 @@ int main(int argc, char **argv) try
 	if (line)
 	{
 		// Put a second target directly behind a 1x1 unit or a 2x2 Reaper.
-		neighbour = hostile("STR_SECTOID_SOLDIER");
+		// A converted enemy still has a hostile original faction. Use a
+		// genuine friendly as a separate test of the XP and casualty rules.
+		neighbour = addUnit("STR_SECTOID_SOLDIER", scene == "allyKill" ? FACTION_PLAYER : FACTION_HOSTILE);
 		if (scene == "ally")
 			neighbour->convertToFaction(FACTION_PLAYER);
 		if (scene == "armour" || scene == "rear")
@@ -295,15 +350,33 @@ int main(int argc, char **argv) try
 			target->setDirection(scene == "armour" ? 6 : 2);
 		}
 		require(battle->setUnitPosition(neighbour, end + Position(3, 0, 0)), "rear unit placement");
-		neighbour->getBaseStats()->health = 5000;
-		neighbour->setFatalWound(1, BODYPART_HEAD);
-		neighbour->heal(BODYPART_HEAD, 1, 5000);
+		if (scene != "allyKill")
+		{
+			neighbour->getBaseStats()->health = 5000;
+			neighbour->setFatalWound(1, BODYPART_HEAD);
+			neighbour->heal(BODYPART_HEAD, 1, 5000);
+		}
+	}
+	else if (scene == "fall")
+	{
+		// Put a soldier on a disposable floor above a clear shot.
+		auto *above = battle->getTile(start + Position(6, 0, 1));
+		for (auto part : {O_OBJECT, O_NORTHWALL, O_WESTWALL})
+			above->setMapData(nullptr, -1, -1, part);
+		int id, set;
+		actor->getTile()->getMapData(&id, &set, O_FLOOR);
+		stair = *actor->getTile()->getMapData(O_FLOOR);
+		stair.setDieMCD(0);
+		stair.setExplosive(0);
+		above->setMapData(&stair, id, set, O_FLOOR);
+		neighbour = addUnit("STR_SECTOID_SOLDIER");
+		require(battle->setUnitPosition(neighbour, above->getPosition()), "place falling soldier");
 	}
 	else if (twoEnemies)
 	{
 		// At radius four, the blast visits the Reaper's far corner before its near side.
 		const bool flank = scene == "flank";
-		neighbour = hostile(flank ? "STR_REAPER_TERRORIST" : "STR_SECTOID_SOLDIER");
+		neighbour = addUnit(flank ? "STR_REAPER_TERRORIST" : "STR_SECTOID_SOLDIER");
 		const Position offset = flank ? Position(3, -2, 0) : Position(0, 1, 0);
 		require(battle->setUnitPosition(neighbour, end + offset), "second hostile placement");
 	}
@@ -320,15 +393,17 @@ int main(int argc, char **argv) try
 		require(neighbour && battle->setUnitPosition(neighbour, end + Position(0, 1, 0)), "splash placement");
 	}
 	// A casualty can add unrelated items, including a body, to the battle.
-	const auto *spawnItem = mod->getItem("STR_SMOKE_GRENADE", true);
+	const auto *spawnItem = mod->getItem("STR_SMOKE_GRENADE", false);
 	const auto countItems = [&]()
 	{
 		auto &items = *battle->getItems();
 		return std::count_if(items.begin(), items.end(), [&](const BattleItem *item)
 		{
-			return item->getRules() == spawnItem;
+			return spawnItem && item->getRules() == spawnItem;
 		});
 	};
+	const bool timed = setting("TEST_TIMING");
+	const bool countBlasts = scene == "blasts" || setting("TEST_PAYLOAD");
 	const bool burst = setting("TEST_BURST");
 	const int skip = setting("TEST_SKIP");
 	const char *trail = std::getenv("TEST_TRAIL");
@@ -350,7 +425,7 @@ int main(int argc, char **argv) try
 		action.actor = actor;
 		action.weapon = &rifle;
 		action.type = burst ? BA_AUTOSHOT : BA_SNAPSHOT;
-		action.target = end;
+		action.target = drums.empty() ? end : drums.front()->getPosition();
 		if (line && scene != "arc")
 		{
 			Options::forceFire = true;
@@ -365,7 +440,8 @@ int main(int argc, char **argv) try
 		}
 		action.updateTU();
 		const int hp = target->getHealth(), priorHits = target->getStatistics()->hitCounter;
-		const int xp = actor->getExpStats()->firing, tu = actor->getTimeUnits();
+		const auto xp = *actor->getExpStats();
+		const int tu = actor->getTimeUnits();
 		if (checkSounds || feedback)
 		{
 			require(!Options::mute, "dummy audio unavailable");
@@ -377,6 +453,10 @@ int main(int argc, char **argv) try
 		const auto oldUnits = battle->getUnits()->size();
 		const auto oldItems = countItems();
 		RNG::setSeed(10001 + setting("TEST_OFFSET") + n);
+		// Include construction, simulation, animations and cleanup, excluding
+		// New Battle setup, rendering and deliberate frame delays.
+		using Clock = std::chrono::steady_clock;
+		const auto begin = timed ? Clock::now() : Clock::time_point();
 		queue->statePushFront(new ProjectileFlyBState(queue, action));
 		require(map->getProjectile(), "rifle did not fire");
 		if (trail && *trail)
@@ -385,6 +465,8 @@ int main(int argc, char **argv) try
 		// On unpatched OXCE the map always follows the lead pellet.
 		const Position entry = map->getProjectile()->getPosition(100000);
 		const Position last = entry.toTile();
+		if (!drums.empty())
+			require(last == drums.front()->getPosition(), "missed fuel drum");
 		bool checked = false;
 		// Leave an empty lane after the last wall, with the original aim fixed.
 		if (scene == "exit")
@@ -397,8 +479,30 @@ int main(int argc, char **argv) try
 		const bool missed = !battle->getTile(last);
 		int ticks = 0, frames = 0, blasts = 0;
 		bool placed = false;
-		if (insert)
+		if (insert || scene == "fall")
 			require(last == end, "expected a clear shot before adding cover");
+		if (replace)
+		{
+			require(last == wall->getPosition(), "expected initial panel");
+			wall->setMapData(barrier, wallId, wallSet, O_WESTWALL);
+		}
+		if (scene == "fall")
+		{
+			// Pause flight after launch, resolve gravity through OXCE's state
+			// queue, then resume the same shot with a new body in the lane.
+			auto *floor = neighbour->getTile();
+			floor->destroy(O_FLOOR, TILE);
+			battle->getTileEngine()->applyGravity(floor);
+			require(battle->getUnitsFalling(), "no fall after collapse");
+			battle->setUnitsFalling(false);
+			queue->statePushFront(new UnitFallBState(queue));
+			while (!battle->getFallingUnits()->empty())
+			{
+				require(++ticks < 100, "fall stalled");
+				queue->handleState();
+			}
+			require(neighbour->getPosition() == start + Position(6, 0, 0), "failed to land in lane");
+		}
 		bool collapsed = false;
 		while (!queue->getStates().empty())
 		{
@@ -422,7 +526,7 @@ int main(int argc, char **argv) try
 						for (int z = 1; z < battle->getMapSizeZ(); ++z)
 							battle->getTile(start + Position(5, 0, z))->setMapData(barrier, wallId, wallSet, O_WESTWALL);
 				}
-				if (n == 0)
+				if (!timed && n == 0)
 					map->draw();
 				// Mode 2 sends one click, even when a shot crosses several barriers.
 				if ((!insert || placed) && (skip == 1 || (skip == 2 && frames == 1)))
@@ -450,11 +554,12 @@ int main(int argc, char **argv) try
 #endif
 			collapsed |= target->getStatus() == STATUS_COLLAPSING;
 			// Fast-forwarded shells expose all impact sprites before their first animation tick.
-			if (flying && !map->getProjectile() && setting("TEST_PAYLOAD"))
+			if (flying && !map->getProjectile() && countBlasts)
 			{
 				for (const auto *effect : *map->getExplosions())
 					blasts += effect->isBig();
-				map->draw();
+				if (!timed)
+					map->draw();
 			}
 			// The final direct hit keeps the normal ammo art.
 			if (checkSounds && !feedback && flying && !map->getProjectile())
@@ -469,6 +574,8 @@ int main(int argc, char **argv) try
 				map->draw();
 			}
 		}
+		if (timed)
+			std::cout << "shot_ns " << std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count() << '\n';
 		require(!map->getProjectile() && map->getExplosions()->empty(), "orphaned shot");
 		if (scene == "exit" && !skip)
 			require(checked, "pellet disappeared before emerging from the second wall");
@@ -479,13 +586,16 @@ int main(int argc, char **argv) try
 			SDL_PauseAudio(0);
 		}
 		// OXCE animates an AP death but immediately drops an HE casualty.
+		if (scene == "allyKill")
+			require(neighbour->isOut() && neighbour->getHealth() <= 0, "friendly survived lethal round");
 		if (mixedKill)
 			require(target->getHealth() <= 0 && collapsed == (scene == "apKill"), "wrong killing pellet");
+		for (auto *tile : drums)
+			require(tile->getMapData(O_OBJECT) != barrier, "fuel drum survived");
 		if (scene == "chain")
-		{
 			require(secondary->getMapData(O_WESTWALL) != barrier, "secondary panel survived");
+		if (scene == "chain" || !drums.empty())
 			require(!battle->getTileEngine()->checkForTerrainExplosions(), "unresolved chain reaction");
-		}
 		if (checkSounds && !feedback)
 		{
 			require(playing(mod, 22) == setting("TEST_SOUND_22"), "wrong rifle impact count");
@@ -516,11 +626,11 @@ int main(int argc, char **argv) try
 #endif
 		require(20 - ammo.getAmmoQuantity() == (burst ? 3 : 1), "wrong ammo cost");
 		const int strikes = target->getStatistics()->hitCounter - priorHits;
-		const int gained = actor->getExpStats()->firing - xp;
+		const auto gained = *actor->getExpStats() - xp;
 		// An aimed blast can train on two hostiles. Extras share one further point.
 		require(!insert || placed, "missed wall insertion");
-		const int cap = twoEnemies ? 3 : 2;
-		require(gained <= cap * (burst ? 3 : 1), "pellet XP cap exceeded");
+		const int cap = (twoEnemies || scene == "training") ? 3 : 2;
+		require(gained.firing <= cap * (burst ? 3 : 1), "pellet XP cap exceeded");
 		require(strikes <= std::max(1, clip->getShotgunPellets()) * (burst ? 3 : 1), "duplicate hits");
 		for (size_t i = oldUnits; i < battle->getUnits()->size(); ++i)
 		{
@@ -528,19 +638,19 @@ int main(int argc, char **argv) try
 			require(spawn->getHealth() == spawn->getBaseStats()->health && !spawn->getStunlevel(),
 				"spawn was hurt by its own shell");
 		}
-		std::cout << strikes << ' ' << hp - target->getHealth() << ' ' << gained << ' '
+		std::cout << strikes << ' ' << hp - target->getHealth() << ' ' << gained.firing << ' '
 			<< tu - actor->getTimeUnits() << ' ' << frames << ' ' << missed << ' '
 			<< (target->isOut() && target->getHealth() <= 0) << ' '
-			<< (barrier && wall->getMapData(O_WESTWALL) != barrier) << ' '
+			<< (barrier && wall->getMapData(drums.empty() ? O_WESTWALL : O_OBJECT) != barrier) << ' '
 			<< blasts << ' ' << battle->getUnits()->size() - oldUnits << ' '
 			<< countItems() - oldItems << ' '
 			<< (neighbour ? neighbourHP - neighbour->getHealth() : 0) << ' '
-			<< target->getStunlevel() << ' ' << RNG::getSeed() << '\n';
+			<< target->getStunlevel() << ' ' << RNG::getSeed() << ' ' << gained.throwing << '\n';
 	}
 	rifle.moveToOwner(nullptr);
 	rifle.setAmmoForSlot(0, nullptr);
 #ifdef OXCE_PROJECTILE_PIERCING
-	if (scene == "kept")
+	if (scene == "kept" && !timed)
 	{
 		// Let the last 128 ms flash expire before sampling the permanent mark.
 		SDL_Delay(150);

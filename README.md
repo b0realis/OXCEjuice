@@ -2,7 +2,7 @@
 
 **Independent shotgun pellets and optional projectile piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
 
-[**Download Linux Test 4**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) · [Try the examples](#try-it) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Credits](#with-thanks)
+[**Download Linux Test 4**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) · [Try the examples](#try-it) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
 
 ## Four shots with the UFO rifle
 
@@ -355,7 +355,9 @@ On the tested stock revision only direct-damage shells trace extra pellets, and 
 
 ## Checked against OXCE
 
-The [regression suite](tests/README.md) runs stock OXCE, each patch alone and both together. The Test 4 run covered 624 game launches. The replays above use controlled firing lanes in UFO battles. For these captures the test makes both sides of the wall visible. In play, sparks appear only where your squad can see.
+The [regression suite](tests/README.md) runs stock OXCE, each patch alone and both together. The expanded suite passed 682 launches and 3,138 firing actions. A separate [mod check](tests/README.md#mod-checks) compared scripted and unscripted damage in three mods. See the [timings](tests/README.md#performance) for 7, 64 and 100 pellets.
+
+The replays above use controlled firing lanes in UFO battles. For these captures the test makes both sides of the wall visible. In play, sparks appear only where your squad can see.
 
 **When the aimed pellet misses the map, can another still hit?** A target stood 11 tiles away on the last column. Of 48 matched trials per spread mode, the aimed pellet left the map in 25. Here are the hits another pellet scored in those 25 trials.
 

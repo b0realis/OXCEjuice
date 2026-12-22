@@ -4,15 +4,19 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. Neither patch installs these test files.
 
-The complete run on the pinned OXCE revision used **624 game launches**.
-Each launch exercises one or more controlled firing scenarios.
+The complete run on the pinned OXCE revision used **682 game launches**
+for **3,138 firing actions**. A three-shell burst counts as one action.
+The [mod checks](#mod-checks), [timings](#performance) and [sanitizers](#sanitizers)
+are separate runs. See the [upstream review notes](../UPSTREAM.md) for
+compatibility decisions. The [Oxce3D comparison](../OXCE3D-COMPATIBILITY.md)
+covers a separate set of unmodified mod weapons, playback and training.
 
-| Executable | Launches | Purpose |
-| --- | ---: | --- |
-| Stock OXCE | 33 | Establish unmodified controls and reproduce the original wall and map-edge cases. |
-| Shotgun only | 182 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
-| Piercing only | 97 | Check single rounds, intact walls, permanent marks and stock shotguns. |
-| Both patches | 312 | Repeat the shotgun suite, then test independent piercing budgets and shared openings. |
+| Executable | Launches | Actions | Purpose |
+| --- | ---: | ---: | --- |
+| Stock OXCE | 33 | 362 | Establish controls and reproduce the original wall and map-edge cases. |
+| Shotgun only | 202 | 1,255 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
+| Piercing only | 111 | 132 | Check single rounds, intact walls, permanent marks and stock shotguns. |
+| Both patches | 336 | 1,389 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
 
 ## Build four clean configurations
 
@@ -112,7 +116,7 @@ ammunition, TU, blast counts and final RNG state.
 The first battle creates the squad. All comparisons reuse that squad and a fixed terrain
 seed. A soldier shoots along a clear lane at a hostile unit. Other units have zero time
 units to prevent reaction fire. The test restores health and stun between shots except
-for the fatal hit check.
+in scenarios that need a casualty.
 
 | Case | Expected result |
 | --- | --- |
@@ -136,9 +140,11 @@ for the fatal hit check.
 | Nine staggered contacts, direct and explosive variants | A weak shell leaves the wall standing. The third path stops by default. With `shotgunFollowThrough: true` it reaches the rear target only if special. Test zero, two, three and all special pellets with normal and skipped playback. |
 | 2×2 Reaper | Three blasts and seven direct impacts cause 505 damage and two firing XP. Also check three pellets with zero, one and three special. |
 | Off-centre Reaper | At radius two the blast misses. At three it deals 11 splash damage. At four the far corner is reached first, yet the stronger near-side exposure still gives exactly 11. |
+| Raised 2×2 Reaper | Verify the same body overlaps all four tiles on both levels. Three HE pellets plus seven direct hits still give 505 damage and two firing XP, matching level ground. |
 | Raised floor | A Sectoid protruding into the next level takes one hit per blast. Three blasts inflict 164 damage for two firing XP. |
 | Two enemies | The aimed explosion earns credit for both hostiles. Extras share one more point, for three firing XP total. |
 | Explosive terrain | The shell breaks two explosive panels in succession. The target behind them takes blast damage with no direct pellet hit. The explosion queue drains. |
+| Original UFO fuel drums | Use XBASE2 object 25 with its original 12 armour and 60 explosive power. Only the first drum lies on the firing line. One drum leaves the distant target unharmed. With two or three, the target takes blast damage, all drums break and the queue drains. |
 | One explosive pellet | The default matches stock including XP and combat RNG. An explicit zero special pellets suppresses splash and spawning. |
 | Ten pellets, three special | Ten contacts, three blast sprites, three spawned Sectoids, three smoke grenades and two firing XP. A bystander takes splash damage. |
 | Five pellets, zero, one or all special | Unit, item and blast counts match the configured number. No special pellets means no splash damage. Omission, `-1` and an oversized count each give five. |
@@ -148,6 +154,22 @@ for the fatal hit check.
 | Fatal impact | Mixed HE and AP shells produce a normal collapse for an AP kill and immediate death for an HE kill, independent of playback speed. |
 | Spawn safety | At the end of the shot every newly created unit is at full health with zero stun. |
 | Aimed pellet off map | When only the aimed pellet carries a spawn effect, later hits cannot inherit it. With all special, the same shot creates items. |
+
+### Changes during flight and experience
+
+Run these with shotgun alone, piercing alone and both together, comparing
+slow playback with skipped flight. The combined three-pellet shell has one
+special pellet. The piercing-only control fires one round.
+
+| Situation | Expected outcome |
+| --- | --- |
+| Replace a 5-armour panel after aiming | The replacement occupies the same voxel. Its 255 armour stops the shot. |
+| Destroy an upper floor after launch | OXCE gravity drops a soldier into the lane. The soldier loses 9 HP to one round or 28 to three pellets. The original target takes no hits. |
+| Direct friendly casualty | A unit whose original faction is the player's dies with zero training credit. In either piercing build, killing a hostile and then a friendly in one shot awards one firing XP. |
+| Scripted training | `experienceTrainingMode: 10` trains firing and throwing. The target's `awardExperience` script returns 0, 100 or 200. Each stat gains 0, 2 or 3 for the shell, and 0, 1 or 1 for the standalone piercing round. |
+| Combined three-shell burst | Each shell has one AP penetrator carrying HE and two ordinary AP pellets. Opening the lane permits 1 + 3 + 3 hits. The burst costs three rounds and 22 TU, deals 263 damage and earns 1 + 2 + 2 firing XP. |
+
+### Verifying effects
 
 The tests use two different counters for effects. The map exposes big impact
 sprites in a tight group. The adjacent unit's health separately verifies the
@@ -186,7 +208,42 @@ XP on the Reaper before the per-unit correction. With the same ten pellets
 the count fell to ten applications and two XP. The first run counted the
 Reaper's four tiles separately for each of the three explosions.
 
-### Local mod checks
+## Mod checks
+
+Run the optional mod suite with the same four-build workspace. Supply
+one or more local profiles using the keys below. Each profile
+needs `UFO/`, `mods/` and a New Battle `battle.cfg` under the master ID
+(`piratez/`, `x-com-files/` or `xcom1/`, respectively). Use the default
+New Battle settings with a clear firing lane at the east edge of the map.
+The runner copies the battle configuration and links game data into a
+temporary profile. It writes the ammo overrides there. No mod files or
+original game data are bundled here.
+
+~~~sh
+python3 tests/mods.py "$work/patched/build/bin/openxcom" \
+    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom" \
+    xp=/profiles/piratez xf=/profiles/files fm=/profiles/final
+~~~
+
+Each row uses the installed weapon and compatible clip with **controlled**
+120-power ammo overrides. HE fires three special pellets with radius two.
+AP goes through two retained 10-armour walls. A second run adds an OXCE
+`hitUnitAmmo` script returning zero power. All 24 normal/skipped pairs
+agreed on combat results and final RNG state. Each HE shot produced three
+big impact sprites. Each AP shot left both walls intact. The script kept
+the contact counts and reduced target HP loss to zero in all 12 cases.
+
+| Mod and weapon | Shotgun HE | Piercing AP | Both HE | Both AP |
+| --- | ---: | ---: | ---: | ---: |
+| X-Piratez o2, sawed-off | 334 | 70 | 334 | 210 |
+| The X-Com Files 4.2, shotgun | 306 | 46 | 306 | 246 |
+| Final Mod Pack 4.1, pump action | 359 | 119 | 359 | 359 |
+
+Values are HP lost by a high-health test target before adding the script.
+Piercing alone fires one AP round. The combined AP case fires three.
+Armour, scripts and weapon rules differ between mods.
+
+### Earlier checks with unmodified loadouts
 
 These earlier shotgun-only checks used installed mods in separate New Battles.
 They do not measure piercing in those mods. They are additional
@@ -203,20 +260,80 @@ the build made just before these two overrides were added.
 | Final Mod Pack 4.1 | Shotgun, pump action and plasma caster | 36/36 |
 
 All ten loadouts resolved as direct damage, even the nuke shells. The
-explosion, spawning and chain-reaction checks use the controlled UFO
-fixtures above. Campaign balance and other loadouts remain untested.
+new checks above add explicit HE and AP overrides. Spawning and chain reactions
+use controlled UFO fixtures. Campaign balance and other loadouts remain untested.
 
-### Sanitizers
+## Performance
 
-The piercing and combined wall checks used the combined executable with
-AddressSanitizer and UndefinedBehaviorSanitizer for 159 additional launches.
-AddressSanitizer reported no memory-access
-errors. Leak detection was disabled. UndefinedBehaviorSanitizer found
-a null member call while New Battle generates the squad. Unpatched OXCE
-reproduces it before shooting. On this revision, `SavedBattleGame.cpp`
-line 3032 (3062 with piercing applied) calls `getGame()` before a battle state is attached. Both patches
-leave that startup code alone. Run UBSan in recover mode to reach the
-projectile tests, and check its diagnostics separately from the exit code.
+Use the Release executables built above and run the benchmark on an idle
+machine. The runner prints CSV. Zero in the pellet column means an ordinary
+single projectile.
+
+~~~sh
+python3 tests/benchmark.py "$work/stock/build/bin/openxcom" \
+    "$work/patched/build/bin/openxcom" "$ufo" \
+    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom"
+~~~
+
+The timer starts just before projectile creation and stops when the state
+queue drains. This includes animation state updates, damage, lighting,
+visibility and cleanup. It excludes battle generation, drawing and frame
+delays. These times measure total CPU-side work per shot. They cannot
+predict FPS. Each case discards three warm-up shots and takes the median
+and nearest-rank 95th percentile of 40 shots. The runner verifies contact
+and blast counts and compares normal and skipped playback, including RNG.
+
+- **Direct** fires a tight group at a nearby unit with fixed power 6.
+- **HE** fires the same group at power 24 with radius two. Every pellet
+  explodes. Tile damage is off so the firing lane survives repeated shots.
+  Stock OXCE resolves a single HE payload, so only shotgun builds run this case.
+- **Through** fires at a more distant unit behind two retained panels.
+  The walls still block sight, changing visibility work. Compare timings
+  within each scene.
+
+### Apple M4 measurements
+
+Release build, arm64, `-O2`. Each cell gives **median / p95 milliseconds**
+for one complete shot at speed 6. The [full CSV](benchmark-m4.csv)
+includes skipped playback, single rounds and the Linux Test 4 source
+baseline rebuilt on the same Mac.
+
+| Build | Scene | 7 pellets | 64 pellets | 100 pellets |
+| --- | --- | ---: | ---: | ---: |
+| Stock | direct | 2.24 / 2.26 | 14.38 / 14.78 | 22.10 / 22.46 |
+| Shotgun | direct | 2.38 / 2.41 | 14.29 / 14.38 | 21.86 / 22.48 |
+| Piercing | direct | 2.30 / 2.33 | 15.03 / 15.24 | 22.69 / 23.19 |
+| Both | direct | 2.45 / 2.47 | 14.94 / 15.18 | 23.11 / 24.23 |
+| Shotgun | HE | 8.13 / 8.17 | 66.33 / 66.70 | 103.32 / 104.12 |
+| Both | HE | 8.35 / 8.40 | 67.63 / 68.12 | 105.11 / 105.69 |
+| Both | through | 1.15 / 1.17 | 3.06 / 3.12 | 4.26 / 4.46 |
+
+In the combined build, choosing the collision rule once per ray and reusing
+the voxel coordinates reduced the 100-pellet direct median from
+24.42 to 23.11 ms (5.4% less). A separate before/after comparison
+matched all recorded fields, including animation length and combat RNG,
+for 178 actions across the two affected builds.
+
+A 100-blast shell still costs about 105 ms here.
+An instrumented baseline run over 900 blasts attributed about 91% of
+the measured explosion work to lighting and field-of-view updates.
+Batching those updates could change what the next hit observes.
+For very large spreads, limit `shotgunSpecialPellets` if only a few
+pellets need an explosive payload.
+
+## Sanitizers
+
+The combined executable ran 203 additional launches with AddressSanitizer
+and UndefinedBehaviorSanitizer. These covered the piercing suite, shared
+openings, terrain chains, large targets, casualties and scripted training.
+AddressSanitizer reported no memory-access errors. Leak detection was disabled.
+
+UndefinedBehaviorSanitizer found a null member call while New Battle
+generates the squad. Unpatched OXCE reproduces it before shooting.
+`SavedBattleGame.cpp` line 3032 (3062 with piercing applied) calls
+`getGame()` before a battle state is attached. Both patches leave this
+startup code unchanged. Run UBSan in recover mode to reach the projectile
+tests, and check its diagnostics separately from the exit code.
 
 To repeat this check with Clang, configure the combined source in a
 separate build directory with `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`
