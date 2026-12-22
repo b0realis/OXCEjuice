@@ -1,0 +1,8 @@
+items:
+  - type: STR_RIFLE_CLIP
+    shotgunPellets: 5
+    shotgunSpecialPellets: 5
+    damageType: 3
+    power: 24
+    blastRadius: 2
+    hitAnimation: 0

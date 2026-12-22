@@ -1,0 +1,9 @@
+items:
+  - type: STR_RIFLE_CLIP
+    damageType: 1
+    power: 40
+    pierceType: 1
+    pierceKeepWalls: false
+    damageAlter:
+      RandomType: 3
+      ToTile: 1.0

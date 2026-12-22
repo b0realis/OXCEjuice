@@ -2,32 +2,130 @@
 
 **Independent shotgun pellets and optional projectile piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
 
-Use either patch on its own or combine them in the classic isometric battlescape.
+[**Download Linux Test 4**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) · [Try the examples](#try-it) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Credits](#with-thanks)
 
-[**Download Linux Test 4**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Credits](#with-thanks)
+## Four shots with the UFO rifle
 
+Each slow-motion replay shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). [Linux Test 4](#try-it) includes both.
+
+### 1. Classic shotgun · Oxce3D style
+
+<p>
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/through-cover.png">
-  <img src="pictures/through-cover.gif" alt="A soldier fires across a farm. Sparks flash on two brick walls, then the Sectoid behind them takes a hit. Both walls remain standing.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/classic-buckshot.png">
+  <img src="pictures/classic-buckshot.gif" alt="Seven red trails fan out across a jungle clearing. A pellet strikes the ground before another hits the Sectoid.">
 </picture>
+</p>
 
-*One shell, two walls, three hits.* In this slowed replay, seven stun pellets stop at the first wall. Three armour-piercing pellets cross both panels and hit the Sectoid. [Still frame](pictures/through-cover.png) · [Exact rifle settings](test-mod/CombinedTest/Ruleset/combined_test.rul)
+Watch the ground just short of the Sectoid. One pellet lands while the others are still flying. All seven stop at their first impact. In this shot, only one hits the Sectoid.
+
+[MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/classic-buckshot.mp4) · [Still frame](pictures/classic-buckshot.png) · [Config (.rul)](examples/classic-buckshot.rul)
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    shotgunPellets: 7
+    shotgunSpecialPellets: 0
+    damageType: 1
+    power: 12
+```
+
+### 2. Explosive shotgun · five HE pellets
+
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/explosive-shot.png">
+  <img src="pictures/explosive-shot.gif" alt="The first blast kicks up sand in front of a Reaper. More explosions overlap around its feet.">
+</picture>
+</p>
+
+The first blast kicks up sand in front of the Reaper. All five pellets explode, but only three blasts reach it. Each pellet carries its own high-explosive charge with a two-tile radius.
+
+[MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/explosive-shot.mp4) · [Still frame](pictures/explosive-shot.png) · [Config (.rul)](examples/explosive-shot.rul)
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    shotgunPellets: 5
+    shotgunSpecialPellets: 5
+    damageType: 3
+    power: 24
+    blastRadius: 2
+    hitAnimation: 0
+```
+
+### 3. Classic penetration · breach both walls
+
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/ap-breach.png">
+  <img src="pictures/ap-breach.gif" alt="One armour-piercing round knocks a panel out of each brick wall and hits the Sectoid beyond.">
+</picture>
+</p>
+
+One armour-piercing (AP) round breaks through both walls and costs the Sectoid **19 HP**. The next shot has a clear path. With `pierceKeepWalls: false`, the usual terrain damage rules decide which panels break.
+
+[MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-breach.mp4) · [Still frame](pictures/ap-breach.png) · [Config (.rul)](examples/ap-breach.rul)
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    damageType: 1
+    power: 40
+    pierceType: 1
+    pierceKeepWalls: false
+    damageAlter:
+      RandomType: 3
+      ToTile: 1.0
+```
+
+### 4. Piercing AP · keep both walls standing
+
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/ap-puncture.png">
+  <img src="pictures/ap-puncture.gif" alt="Sparks flash on both brick walls. The round hits the same Sectoid and leaves two small impact marks in the intact walls.">
+</picture>
+</p>
+
+Same shot, same **19 HP** lost. Only `pierceKeepWalls` changed. The marks stay on the brickwork, but both panels still block sight and movement. The next round has to pierce them again.
+
+[MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-puncture.mp4) · [Still frame](pictures/ap-puncture.png) · [Config (.rul)](examples/ap-puncture.rul)
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    damageType: 1
+    power: 40
+    pierceType: 1
+    pierceKeepWalls: true
+    damageAlter:
+      RandomType: 3
+      ToTile: 1.0
+```
+
+**Why the same damage?** Both tests fix the damage roll with `RandomType: 3`. Each wall has 10 armour. With `ToTile: 1.0`, the round spends 10 power crossing each panel, even when the wall stays up. That leaves 20 power to hit the Sectoid before armour. [How piercing works](PIERCING.md#rules)
 
 ## Try it
 
 [Linux Test 4](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) is the full **OXCE 8.7.1** game for Linux x86-64 with both patches built in. It uses a separate test profile. You need your own original game data. The rifle demos use **UFO**.
 
 1. Make the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.4/OXCEjuice-8.7.1-test4-linux-x86_64.AppImage) executable and launch it, or unpack the [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.4/OXCEjuice-8.7.1-test4-linux-x86_64.tar.gz) and run `play.sh`.
-2. Select **UFO → Mods**. Enable **one** demo and apply. All three change the same rifle clip and start disabled.
-3. Start a **New Battle**, take a standard rifle and save before firing.
+2. In **UFO → Mods**, enable **Shotgun test** only, apply and quit. The three bundled demos all change the same clip.
+3. Find `ShotgunTest/Ruleset/shotgun_test.rul` in your [test profile](#test-profile). Back it up outside the mod folder, then replace its entire contents with **one** block above. Use the same file for the single AP rounds.
+4. Restart and take a standard rifle into **New Battle**. For the wall comparison, save before firing. Hold **Ctrl** and aim beyond two thin walls. Have a spotter watch the far side. Change only `pierceKeepWalls`, restart and reload the save.
+
+### Test profile
+
+The launcher keeps your edits in `~/.local/share/oxcejuice/8.7.1-test4/mods/`. If you set `XDG_DATA_HOME`, use it in place of `~/.local/share`. Restore your backup to return to the original demo. Disable the demos before returning to regular play.
+
+### Bundled demos
 
 | Demo | Try this |
 | --- | --- |
-| **[Combined test](test-mod/CombinedTest)** | Recreate the opening shot. Hold **Ctrl** and aim beyond a thin wall. Have a spotter watch the far side. |
+| **[Combined test](test-mod/CombinedTest)** | Fire [three AP pellets and seven stun pellets](#what-gets-through-a-wall) through the same firing lane. |
 | **[Shotgun test](test-mod/ShotgunTest)** | Fire seven pellets at a target near the map edge. Watch where the rest go if the aimed pellet misses. |
 | **[Piercing test](PIERCING.md#try-it-in-ufo)** | Line up two targets. Fire a single round through the nearer one. Keep friendlies clear of the far side. |
-
-To experiment, edit the demo's `.rul` file under `~/.local/share/oxcejuice/8.7.1-test4/mods/` and restart. If you set `XDG_DATA_HOME`, use it in place of `~/.local/share`. The launcher keeps your edits. Disable the demos before returning to regular play.
 
 **Building on Windows, macOS or Linux?** Follow the [installation guide](INSTALL.md). These are C++ patches. The demo rules need a patched executable. No OpenXcom3D installation is required.
 
@@ -44,6 +142,10 @@ The weapon spends one round per shell and the usual time units for the action. E
 ## What gets through a wall?
 
 **Piercing** lets a projectile carry on after its own hit if it has enough power left. **Follow-through** lets a later special pellet use a real opening made earlier in the same shell. Both features are off by default.
+
+[![A volley crosses two brick walls on a farm. Both walls remain standing.](pictures/through-cover.png)](pictures/through-cover.gif)
+
+*One shell, two walls, three hits.* In this slowed replay, seven stun pellets stop at the first wall. Three armour-piercing pellets cross both panels and hit the Sectoid. [Watch the mixed shot](pictures/through-cover.gif) · [Exact rifle settings](test-mod/CombinedTest/Ruleset/combined_test.rul)
 
 | Kinetic | Beam | Breach |
 | :---: | :---: | :---: |
@@ -106,7 +208,7 @@ The clip gives each HE charge its own blast. Each blast damages a standing unit 
 
 If you enable spawning, OXCE resolves the whole shell's damage before placing its new units or items. A hatchling is safe from the shell that spawned it. The next shell in an auto burst can hit it.
 
-For the piercing and stun combination in the opening replay, see the [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul). Each of the three penetrators starts with its own power budget.
+For the [piercing and stun replay](#what-gets-through-a-wall), see the [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul). Each of the three penetrators starts with its own power budget.
 
 ### Optional damage for ordinary pellets
 

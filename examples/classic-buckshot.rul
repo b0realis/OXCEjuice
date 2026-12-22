@@ -1,0 +1,6 @@
+items:
+  - type: STR_RIFLE_CLIP
+    shotgunPellets: 7
+    shotgunSpecialPellets: 0
+    damageType: 1
+    power: 12
