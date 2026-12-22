@@ -83,10 +83,14 @@ git diff --check
 git status --short
 ```
 
-`git diff --check` should print nothing. The shotgun patch changes the 17 files
+`git diff --check` should print nothing. The shotgun patch changes the 20 files
 in this table. The piercing patch creates `src/Battlescape/ProjectilePenetration.h`
 and `.cpp`. They appear in `git status --short` as new files. Keep both when
 moving or committing the change. CMake and the Visual Studio project include them.
+
+The optional [wall marks](PIERCING.md#keep-the-wall-standing) use the
+existing palette. There are no extra assets to install. Battles with marks
+store them in an optional `wallMarks` field. Older saves start with none.
 
 | Files under `src/` | Purpose |
 | --- | --- |
@@ -94,10 +98,11 @@ moving or committing the change. CMake and the Visual Studio project include the
 | `Battlescape/Projectile.cpp` and `.h` | Track flight distance and recheck cleared terrain without rerolling aim. |
 | `Battlescape/BattlescapeGame.cpp` and `.h` | Keep each victim's death animation consistent with the pellet that killed it. |
 | `Battlescape/ExplosionBState.cpp` and `.h` | Finish casualties and spawn attempts once all impacts have resolved. |
-| `Battlescape/TileEngine.cpp` and `.h` | Apply each pellet blast once per standing unit at its strongest exposure. |
+| `Battlescape/TileEngine.cpp` and `.h` | Recheck changed paths and apply each blast once per standing unit at its strongest exposure. |
 | `Battlescape/Map.cpp` and `.h` | Draw visible trails and their shadows. |
 | `Engine/Sound.cpp` | Keep early impacts quiet in mono. |
 | `Mod/RuleItem.cpp` and `.h` | Load the special count, follow-through, ordinary damage overrides and presentation rules. |
+| `Savegame/SavedBattleGame.h`, `Savegame/Tile.cpp` and `.h` | Invalidate flight paths when cover or unit occupancy changes. The counter stays out of saves. |
 | `Savegame/BattleUnit.h` | Preserve the aimed pellet's XP when it lands early. |
 | `Ufopaedia/StatsForNerdsState.cpp` | Show the overrides alongside OXCE's existing properties in debug mode. |
 
@@ -204,8 +209,8 @@ Set `shotgunPelletSoundLimit: 0` to hear just the final hit. See the
 Disable the test mod after the check.
 Review any multi-pellet ammo with a blast radius or spawn effect before playing.
 Each pellet now carries those effects by default. Use `shotgunSpecialPellets: 1`
-to reserve them for the aimed pellet, or `0` for direct hits only. Paths stay fixed
-by default. Set `shotgunFollowThrough: true` to let special pellets on straight
+to reserve them for the aimed pellet, or `0` for direct hits only. New cover can
+shorten a path. Set `shotgunFollowThrough: true` to let special pellets on straight
 paths use holes opened by earlier impacts in the same shell.
 
 You can omit both `shotgunNormalDamageType` and `shotgunNormalPower`. Ordinary

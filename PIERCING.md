@@ -32,6 +32,56 @@ items:
 Change `pierceType` to `2` and repeat. The beam spends the same budget but
 keeps its normal damage at range. Use `0` to switch piercing off again.
 
+## What to look for
+
+A successful crossing produces a brief yellow spark at entry and a small spray
+at the first clear voxel beyond the obstacle. Each spark requires squad sight
+and appears on the displayed level. If a second target touches the first,
+there may be no clear space for an exit mark.
+
+A single round plays at most one quiet copy of its impact sample across
+all its crossings. It uses the first configured sound, so it never draws
+a combat random number. In mono, single rounds keep only the usual final
+sound because stock OXCE cannot attenuate that extra sample. Pellet groups
+use their existing [sound limits](README.md#shotgun-rules-for-modders).
+The sparks fade over four short stages (128 ms in total) timed from the
+impact. They never enter the explosion queue or pull the camera to a new
+target. A round that pierces a wall keeps moving in the same frame.
+At high speed it can cross several walls in one frame, paying for each.
+
+Piercing rounds check new obstacles as they travel, including the side
+voxels OXCE tests at diagonal corners. Skipping flight still checks the
+intervening steps. A closed door ahead costs the usual power to break
+through. A door behind the round cannot hit it retroactively.
+
+## Keep the wall standing
+
+Give a rifle a punch-through round that leaves a small hole with a chipped edge.
+
+```yaml
+items:
+  - type: STR_RIFLE_CLIP
+    power: 40
+    pierceType: 1          # Use 2 for a beam with a dark scorch mark
+    pierceKeepWalls: true
+```
+
+Only ordinary north and west wall panels qualify. Those are the two faces
+OXCE stores for each tile, and a shot can approach them from either side.
+The round must pass the usual terrain damage roll and have power left
+after paying for the wall. A failed attempt stops there without a mark.
+On success, only this projectile may cross that face. The panel still
+blocks movement, vision and later shots exactly as it did before.
+
+Doors, floors, objects, mission targets, base modules and explosive scenery
+keep their usual rules. A separate explosion can still destroy a marked
+wall, including the final blast from a piercing explosive round.
+
+Marks stay with the wall across turns and battle saves. They appear only
+on visible, painted pixels of the face. Destroying or replacing the face
+removes its marks. Each face keeps up to 16 distinct marks, oldest out first.
+No new graphics or changes to the binary tile format are required.
+
 ## Rules
 
 Set the fields on the ammo, or on the weapon if it supplies its own ammo.
@@ -41,6 +91,7 @@ They also appear in OXCE's Stats for Nerds display.
 | --- | --- | --- |
 | `pierceType` | `0` | 0 off, 1 kinetic, 2 beam. Unknown values turn it off. |
 | `piercePowerCap` | `0` | Zero starts with firing power including bonuses, before falloff. A positive value replaces that budget. Clamped to 0–1000. |
+| `pierceKeepWalls` | `false` | Preserve ordinary walls on piercing contacts. Set false to restore destruction on inherited ammo. Has no effect with piercing off. |
 | `pierceAOEDamageType` | `1` | OXCE damage ID for an explosive round's direct entry hit. IDs 1–19 are accepted. Invalid IDs fall back to AP. |
 
 Omitting a field keeps the inherited value. Explicit zero on `pierceType`
@@ -52,8 +103,9 @@ armour rules, resistance and scripts remain in charge of the damage done.
   A cap below the original power also limits the first hit.
 - **Beam** uses power at this range on every hit. The remaining budget
   decides whether it can continue.
-- **Cover** must actually clear at the struck voxel. The cost is terrain
-  armour divided by the contact damage type's `ToTile`. A surviving wall,
+- **Cover** must clear at the struck voxel unless the round earns a
+  [wall crossing](#keep-the-wall-standing). The cost is terrain armour
+  divided by the contact damage type's `ToTile`. Other surviving cover,
   solid replacement, grav lift, armour 255 or zero terrain effectiveness stops it.
 - **Units** must lose HP. The cost is maximum HP plus the struck side's
   pre-hit armour weighted by `ArmorEffectiveness`, all divided by the
@@ -118,7 +170,7 @@ items:
 ```
 
 The aimed pellet and the next pellet each get 125 points. The other six
-stop at their original contacts. Omit `shotgunSpecialPellets` to make every
+stop at or before their planned contacts. Omit `shotgunSpecialPellets` to make every
 pellet eligible, or use zero to give none of them piercing.
 
 **Follow-through** lets a later special pellet on a straight path use a
@@ -136,6 +188,7 @@ columns show HP lost, before any healing. Actual campaign rolls vary.
 | Scene | Stock or disabled | Kinetic | Beam |
 | --- | ---: | ---: | ---: |
 | 40 power, two 10-armour walls, default budget | 0 | 19 | 39 |
+| Same walls with `pierceKeepWalls: true` | 0 | 19, both intact | 39, both intact |
 | Same walls with a guided waypoint between them | 0 | 19 | 39 |
 | 100-HP Sectoid, then a second Sectoid, 125 budget | 39 / 0 | 39 / 23 | 39 / 39 |
 | 2×2 Reaper, then a Sectoid, 125 budget | 26 / 0 | 26 / 10 | 26 / 39 |

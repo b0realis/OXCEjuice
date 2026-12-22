@@ -17,9 +17,18 @@ sets a different count, **all** pellets are special and can explode or spawn.
 
 ## Try a mixed shell
 
-Use a separate UFO test profile. Replace the contents of the
-[test mod's rules file](test-mod/ShotgunTest/Ruleset/shotgun_test.rul)
-with this example. Restart, enable **Shotgun test** and equip a rifle.
+Copy [CombinedTest](test-mod/CombinedTest) into a separate UFO profile's
+`mods` directory. Linux Test 4 includes it. Enable **Combined test** alone
+and equip a rifle in New Battle. All three demos change the same clip.
+
+The [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul)
+starts with wall preservation and follow-through enabled. Ctrl-fire through
+a thin ordinary panel with a target behind it. Look for an entry chip and
+an exit spark where the squad has sight. Fire again. The panel still blocks
+the next shot unless it pays again. Save and reload to check the chip.
+
+For a simpler comparison with **destructible** cover, replace the demo rules
+with this shorter example and restart.
 
 ```yaml
 items:
@@ -38,7 +47,7 @@ items:
 Line up two units and aim along the line. A special pellet can hit the first
 unit and reach the second if the first loses HP and the pellet can pay the
 [unit cost](PIERCING.md#rules). A friendly unit behind the target is at risk too.
-The seven stun pellets stop at their original contacts. A pellet passing
+The seven stun pellets stop at or before their planned contacts. A pellet passing
 beside the first unit can still hit the second directly.
 
 Change one rule at a time and restart to compare.
@@ -51,6 +60,7 @@ Change one rule at a time and restart to compare.
 | Omit both ordinary overrides | The seven ordinary pellets inherit AP at power 40, including local damage changes. They still stop. |
 | `pierceType: 0` | With follow-through off, a special pellet stops at its first impact and keeps its other special effects. |
 | `pierceType: 2` | Crossing costs the same budget as kinetic piercing. Damage follows normal range falloff even with very little budget left. |
+| `pierceKeepWalls: true` | Each piercing pellet pays to cross an ordinary wall and leaves a chip or scorch. The next pellet still encounters that wall. |
 
 ## One wall, two ways through
 
@@ -65,9 +75,21 @@ already open. It works only on straight paths and only at terrain contacts.
 | Follow-through only | No | Yes |
 | Both on | Yes, if it clears the voxel and pays the cost | Yes, without paying for the missing wall |
 
+New cover in front of any pellet can shorten its path, even if that pellet
+would have left the map. This check is automatic and independent of both
+settings above. Cover behind a pellet has no effect on that part of its flight.
+
 An ordinary pellet can break a wall but never extends its own path.
 Everyone can use a doorway already open at discharge. Each shell in a
 burst sees the changes made by previous shells.
+
+**A bullet mark is never an opening.** With
+[`pierceKeepWalls: true`](PIERCING.md#keep-the-wall-standing), every special
+pellet must pass its own wall check. Even with follow-through enabled, a
+later pellet cannot use the mark. Ordinary pellets still apply their normal
+damage and can break the wall. To keep it standing with a mixed load, give
+ordinary pellets a low `shotgunNormalPower` or a damage type that cannot
+damage terrain.
 
 The [wall regression](tests/check.py) fires nine pellets at a destructible
 panel. The first can break it. Pellet three arrives later. The table counts
@@ -86,6 +108,10 @@ checks every equal-distance contact for openings **before** rolling any hits
 in that group. Launch order breaks ties for damage. An equal-time pellet
 cannot borrow its neighbour's opening. The camera, frame rate and skip
 button do not decide which pellet lands first.
+
+One visible crossing can use one of the shell's early sounds. This leaves
+the regular final hit intact. Set `shotgunPelletVolume: 0` or
+`shotgunPelletSoundLimit: 0` to silence early sounds, including that cue.
 
 ## Explosive entry and spawning
 
@@ -118,8 +144,8 @@ terrain explosions can still hurt them.
 | --- | --- |
 | Rules | `Mod/RuleItem.cpp` reads the optional fields and gives short loadout examples. Its header handles defaults and inheritance. |
 | Launch | `ProjectileFlyBState::createPellets` assigns special status by launch index, rolls the paths and chooses a camera path. A guided penetrator splits on the final leg. Each special pellet inherits the carrier's remaining budget. |
-| Flight | `advancePellets` schedules contacts. `Projectile::recheckTerrain` retraces a ray only when its original terrain voxel is empty. Curved shots use their travelled arc length. |
-| Contact | `hitPellet` selects damage and power. `ProjectilePenetration::resolve` handles both single rounds and eligible pellets. Its per-projectile history prevents a direct second hit on the same body, including a 2×2 unit. |
+| Flight | `advancePellets` schedules contacts. `Projectile::recheckTerrain` uses OXCE's line and arc routines when the map changes or a special pellet reaches a new hole. |
+| Contact | `ProjectileFlyBState::pierce` handles power, range falloff and feedback for single rounds and special pellets. `ProjectilePenetration::resolve` charges the cost and remembers crossed units, including a 2×2 unit. |
 | Finish | `ExplosionBState` completes casualties and deferred spawns. One shell consumes one round. The action retains its OXCE TU cost. Extra pellets share a cap of one additional XP per stat. |
 
 The piercing header defines `OXCE_PROJECTILE_PIERCING` for the optional calls

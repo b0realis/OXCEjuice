@@ -1,0 +1,39 @@
+# OXCEjuice Linux Test 4 | Combined test | UFO rifle
+# Enable only this demo. Edit the copy in your test profile and restart.
+# Test across a thin, ordinary wall. Keep friendlies clear of the far side.
+items:
+  - type: STR_RIFLE
+    shotgunChoke: 100            # Weapon only. 100 is neutral for mode 1.
+
+  - type: STR_RIFLE_CLIP
+    # Paths and payloads
+    shotgunPellets: 10           # Total, including the aimed pellet. 0 disables the shotgun.
+    shotgunBehavior: 1           # 1 groups around the lead. 0 uses successive accuracy penalties.
+    shotgunSpread: 5             # Tight group in mode 1. Try 0 for a straight test lane.
+    shotgunSpecialPellets: 3     # Lead + two. 0 none, 1 lead, -1 all. Omit to inherit (default all).
+    shotgunFollowThrough: true   # Later straight special pellets may use an actual new opening.
+
+    # Three AP penetrators. Fixed rolls make wall comparisons easier.
+    damageType: 1                # AP. Payloads such as blasts and spawns use special pellets only.
+    power: 40                    # Base damage per special pellet, before armour and falloff.
+    blastRadius: 0               # Direct. For HE try damageType 3, blastRadius 2, hitAnimation 0.
+    damageAlter:
+      RandomType: 3              # Fixed test roll. Omit for the damage type's normal rolls.
+      ToTile: 1.0                # Finite cost against terrain. Zero prevents piercing cover.
+
+    # Each special starts with an independent budget.
+    pierceType: 1                # 0 off, 1 kinetic (chips), 2 beam (scorches).
+    piercePowerCap: 125          # Travel budget, not damage. 0 uses firing power.
+    pierceKeepWalls: true        # Cross paid ordinary panels intact. False allows normal destruction.
+    pierceAOEDamageType: 1       # AP entry damage for explosive ammo. Idle in this direct test.
+
+    # Seven ordinary pellets. Omit these two lines to inherit the ammo's damage and power.
+    shotgunNormalDamageType: 6   # Direct stun. These pellets never pierce or follow through.
+    shotgunNormalPower: 12       # Base power per ordinary pellet.
+
+    # Presentation only. These IDs are for UFO.
+    shotgunPelletSprite: 1       # Extra trails. Omit or use -1 to inherit the normal trail.
+    shotgunPelletSound: 13       # Early hits. Also accepts a list, or -1 for silence.
+    shotgunPelletVolume: 35      # Shared early sound volume, 0-100. Default 50.
+    shotgunPelletSoundLimit: 2   # Early sounds per shell, 0-8. Default 4.
+    shotgunPelletHitAnimation: 36  # Early SMOKE.PCK frame. -1 hides early flashes.

@@ -306,16 +306,17 @@ def check_payloads(stock, patched):
 def check_piercing(stock, shotgun, piercing, both):
     """Use real projectile states, seeded rules and a clear lane in a UFO battle."""
     def fire(exe, scene="plates", kind=1, cap=0, power=40, count=0, ammo="", weapon="",
-             special=None, payload=False, **extra):
+             special=None, payload=False, speed=2, **extra):
         # Fixed rolls and two 10-armour plates make the remaining power observable.
         ruleset = (f"    power: {power}\n    pierceType: {kind}\n    piercePowerCap: {cap}\n"
                    "    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n"
                    "    shotgunSpread: 0\n" + special_rule(special) + ammo +
                    "  - type: STR_RIFLE\n    accuracySnap: 500\n    accuracyAuto: 500\n" + weapon)
-        wall = scene in ("plates", "guided", "solid", "lob")
+        wall = scene in ("plates", "guided", "solid", "lob", "insert", "insertArc",
+                         "behind", "bothSides", "breach", "exit", "kept", "keptOnce", "stopped", "objective")
         case = dict(count=count, shots=1, scene=scene, near=not wall, wall=wall, payload=payload,
                     extra=ruleset, **extra)
-        played = run(exe, speed=2, **case)
+        played = run(exe, speed=speed, **case)
         skipped = run(exe, skip=True, **case)
         compare(played, skipped)
         if scene == "plates" and kind == 1 and not count and exe != stock:
@@ -326,6 +327,72 @@ def check_piercing(stock, shotgun, piercing, both):
     def expect(result, **fields):
         if any(getattr(result, name) != expected for name, expected in fields.items()):
             raise RuntimeError(f"Expected {fields}, got {result}")
+
+    # Two ten-armour walls. Only paid crossings leave lasting marks.
+    # The fixture also samples the rendered wall and reloads the actual battle.
+    keep = "    pierceKeepWalls: true\n"
+    for exe in (piercing, both):
+        for kind, loss in ((1, 19), (2, 39)):
+            expect(fire(exe, "kept", kind=kind, ammo=keep), hits=1, damage=loss, broken=0, xp=1)
+        # Piercing may resolve several contacts in a tick. None may cost
+        # an extra display frame or discard the unused part of the step.
+        reference = fire(exe, "kept", speed=6, ammo=keep)
+        expect(reference, frames=28)
+        for speed, frames in ((16, 11), (100, 2)):
+            fast = fire(exe, "kept", speed=speed, ammo=keep)
+            expect(fast, frames=frames)
+            compare([reference], [fast])
+        expect(fire(exe, "stopped", cap=10, ammo=keep), hits=0, broken=0)
+        expect(fire(exe, "keptOnce", cap=15, ammo=keep), hits=0, broken=0)
+        expect(fire(exe, "stopped", power=5, cap=100, ammo=keep), hits=0, broken=0)
+        expect(fire(exe, "objective", ammo=keep), damage=19, broken=1)
+        expect(fire(exe, ammo="    pierceKeepWalls: false\n"), damage=19, broken=1)
+        expect(fire(exe, kind=0, ammo=keep), hits=0, broken=1)
+    # The last visible trail must clear the second wall, then finish promptly.
+    expect(fire(both, "exit", speed=6, count=3, special=3, ammo=keep), hits=0, broken=0, frames=19)
+    # Each special pays separately. Weak ordinary pellets cannot follow
+    # a puncture, even with follow-through enabled.
+    expect(fire(both, "kept", count=3, special=3, ammo=keep), hits=3, damage=59, broken=0, xp=1)
+    weak = "    shotgunNormalPower: 1\n    shotgunFollowThrough: true\n"
+    expect(fire(both, "kept", count=3, special=1, ammo=keep + weak), hits=1, damage=19, broken=0)
+    if fire(shotgun, count=3, ammo=keep) != fire(shotgun, count=3):
+        raise RuntimeError("The shotgun-only build interpreted pierceKeepWalls")
+    print("Retained walls, independent costs, mark styles, occlusion, saves and demolition passed")
+
+    # Insert an indestructible wall *after* the game has already aimed.
+    # An obstacle behind the shot must neither stop it nor mask one ahead.
+    expect(fire(stock, "insert"), hits=1, damage=39)
+    for exe, count in ((piercing, 0), (shotgun, 3), (both, 3)):
+        for scene in ("insert", "insertArc", "bothSides", "behind"):
+            result = fire(exe, scene, count=count, special=1 if count else None,
+                          weapon="    arcingShot: true\n" if scene == "insertArc" else "")
+            expect(result, hits=(count or 1) if scene == "behind" else 0, broken=0)
+        if count:
+            expect(fire(exe, "insert", count=count, ammo="    shotgunFollowThrough: true\n"), hits=0)
+    # The front panel costs ten. The rear one was raised behind the
+    # projectile and must not block the continuation from the front panel.
+    for exe, count in ((piercing, 0), (both, 3)):
+        expect(fire(exe, "breach", count=count, special=1), hits=1, damage=29, broken=0)
+    print("New cover intercepted rays and arcs in flight. Passed obstacles stayed behind.")
+
+    # Check rendered pixels at both ends of a crossing and count actual
+    # mixer samples. Crossing two barriers must still give only one cue.
+    def feedback(exe, sounds, scene="sparks", stereo=True, rule=""):
+        return run(exe, count=3 if rule else 0, shots=1, scene=scene, speed=2, wall=True,
+                   sounds=(0, sounds), stereo=stereo,
+                   extra="    power: 40\n    pierceType: 1\n    hitSound: 13\n"
+                         "    shotgunSpread: 0\n    shotgunSpecialPellets: 1\n"
+                         f"    {rule}\n    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n"
+                         "  - type: STR_RIFLE\n    accuracySnap: 500\n")
+
+    for exe in (piercing, both):
+        visible = feedback(exe, 2)
+        compare(visible, feedback(exe, 1, scene="hidden"))
+        compare(visible, feedback(exe, 1, stereo=False))
+    silent = feedback(both, 1, rule="shotgunPelletVolume: 0")
+    for limit in (0, 1, 2):
+        compare(silent, feedback(both, 1 + limit, rule=f"shotgunPelletSoundLimit: {limit}"))
+    print("Entry and exit pixels, fog of war, quiet sound limit and simulation parity passed")
 
     # An unconfigured build must retain stock behaviour, including the RNG stream.
     for count in (0, 1, 7):

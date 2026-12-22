@@ -5,7 +5,7 @@
 | Patch | Install it for |
 | --- | --- |
 | [shotgun.patch](shotgun.patch) | Separate pellet paths, mixed payloads and optional follow-through. |
-| [piercing.patch](piercing.patch) | Opt-in rounds that spend power to cross units and cleared terrain. [Rules and examples](PIERCING.md). |
+| [piercing.patch](piercing.patch) | Opt-in rounds that spend power to cross units or terrain. Optionally keep pierced walls standing. [Rules and examples](PIERCING.md). |
 | [Both, in either order](COMBINED.md) | Only special pellets can pierce. Each gets its own budget. [Worked wall example](COMBINED.md#one-wall-two-ways-through). |
 
 [shotgun.patch](shotgun.patch) brings independent pellet flight from
@@ -13,6 +13,8 @@
 It also implements Yankes's proposal for special pellets. A mod can put a blast
 or spawn effect on all pellets, just the aimed pellet, or any number in between.
 The patch needs no Oxce3D files or save conversion.
+
+**[Linux Test 4](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4)** includes both patches. In UFO, enable **Combined test** alone and take a standard rifle into New Battle. [Try firing through a wall](COMBINED.md#try-a-mixed-shell).
 
 **Upgrading from Linux Test 2?** This source patch changes the default for
 multi-pellet ammunition. Review shells with a blast radius or spawn effect before
@@ -31,12 +33,22 @@ even if the aimed pellet leaves the map. A short path can finish while the rest
 of the shell is still in flight. Changing playback speed or skipping the flight
 preserves the order of impacts.
 
-**Can a later pellet use a hole in a wall?** By default, every pellet stops
-at the contact calculated at launch. Set `shotgunFollowThrough: true` to let
+**What if the map changes in flight?** A door that closes in front of a
+pellet can stop it. A door closing behind it cannot. Straight and arcing
+pellets keep their aim roll. No new ruleset field is needed.
+
+**Can a later pellet use a hole in a wall?** Removing cover does not extend
+a pellet's planned path by default. Set `shotgunFollowThrough: true` to let
 a **special** pellet on a straight path fly through a hole made by an earlier
-impact. An ordinary pellet always stops at its original contact, even if it
-helped break the wall. Pellets arriving together cannot open a path for one
-another. With the shotgun patch alone, even the pellet that breaks a wall stops there.
+impact. Ordinary pellets can hit new cover sooner but cannot use the hole.
+Pellets arriving together cannot open a path for one another. With the
+shotgun patch alone, even the pellet that breaks a wall stops there.
+
+**Can a round leave a bullet hole without wrecking cover?** With the
+[piercing patch](PIERCING.md#keep-the-wall-standing), add
+`pierceKeepWalls: true` to piercing ammunition. A successful kinetic
+crossing chips the wall. A beam scorches it. The wall still blocks sight
+and movement, and the next round has to earn its own way through.
 
 **What happens to a large target?** Each explosive pellet in a spread can
 damage a standing unit once, even if it occupies four tiles or sticks up
@@ -63,7 +75,7 @@ deal direct damage. They use the ammo's type and power unless you override them.
 | All ten carry the configured effects | Omit `shotgunSpecialPellets` or set it to `-1`. Larger counts stop at ten. |
 | Approximate the original OXCE aimed pellet's exclusive payload | Set `shotgunSpecialPellets: 1`. The other nine still fly and deal direct damage. |
 | Three explosive pellets and seven direct-damage pellets | Set `shotgunSpecialPellets: 3` on explosive ammunition. |
-| Fixed paths like Oxce3D's **Shotgun pellets in flight** for ordinary buckshot | Use direct damage and `shotgunSpecialPellets: 0`. Every path stays fixed. No pellet explodes or spawns anything. |
+| Ordinary buckshot like Oxce3D's **Shotgun pellets in flight** | Use direct damage and `shotgunSpecialPellets: 0`. No pellet passes its planned stop, explodes or spawns anything. |
 | Allow special pellets to use an earlier opening | Add `shotgunFollowThrough: true`. The default is `false`. With zero special pellets it has no effect. |
 
 On the pinned OXCE revision only direct-damage shells trace extra pellets,
@@ -138,6 +150,12 @@ Each eligible impact records its own location. All the shell's damage finishes
 before any of its spawns appear, so even overlapping blasts cannot hurt those
 new units. The next shell in an auto burst can hit them. Other hazards and
 terrain chain reactions still use OXCE's rules.
+
+For a ready-to-play example with both patches, see the [fully commented
+UFO rifle](test-mod/CombinedTest/Ruleset/combined_test.rul) and the
+[wall test](COMBINED.md#try-a-mixed-shell). A pellet emerging into an empty
+lane shows up to one more tile of flight after the final contact. The camera
+can then return without waiting for a distant map edge.
 
 ### Sound and graphics
 
@@ -234,10 +252,11 @@ Keep `shotgunPellets: 7`. Disable the test mod before returning to normal play.
    and uses the distance travelled along it. Contacts at equal distances
    check cover together, then roll damage in launch order. Playback controls
    how many groups run per tick.
-3. **Check cover.** With follow-through enabled, `recheckTerrain` tests a
-   special pellet's original terrain voxel on arrival. Only an empty voxel
-   triggers a new trace along the same ray. Its endpoint must be farther
-   away. The engine keeps the original aim roll. Curved shots do not use follow-through.
+3. **Check cover.** The battle counts changes to tile parts, UFO doors and
+   unit occupancy. When the count changes, the scheduler checks the unflown
+   part of each remaining path before choosing the next impact. This includes
+   diagonal corners. Only straight special pellets with follow-through enabled
+   can continue through vanished terrain when they reach it.
 4. **Resolve.** `hitPellet` reads the path endpoint and full path length
    independently of the animation cursor. It calls OXCE's `TileEngine::hit`
    or `TileEngine::explode`. Sound variants and vapour use cosmetic randomness.

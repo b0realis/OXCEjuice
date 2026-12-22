@@ -4,16 +4,15 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. Neither patch installs these test files.
 
-The complete run on the pinned OXCE revision used **524 game launches**.
-A launch may replay many seeds or a single placement. These counts describe
-the automated fixtures, not a number of full missions.
+The complete run on the pinned OXCE revision used **624 game launches**.
+Each launch exercises one or more controlled firing scenarios.
 
 | Executable | Launches | Purpose |
 | --- | ---: | --- |
-| Stock OXCE | 31 | Establish unmodified controls and reproduce the original wall and map-edge cases. |
-| Shotgun only | 168 | Check independent paths, mixed damage, XP, payloads and presentation. |
-| Piercing only | 61 | Check single rounds and stock shotguns with piercing disabled or inapplicable. |
-| Both patches | 264 | Repeat the shotgun suite, then test independent piercing budgets and shared openings. |
+| Stock OXCE | 33 | Establish unmodified controls and reproduce the original wall and map-edge cases. |
+| Shotgun only | 182 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
+| Piercing only | 97 | Check single rounds, intact walls, permanent marks and stock shotguns. |
+| Both patches | 312 | Repeat the shotgun suite, then test independent piercing budgets and shared openings. |
 
 ## Build four clean configurations
 
@@ -74,6 +73,17 @@ damage through two 10-armour barriers and a line of two targets.
 | Test scene | Regression caught |
 | --- | --- |
 | Rules omitted, zero or invalid | Unintentional changes to stock or shotgun-only results |
+| Two retained walls, kinetic and beam | Verify damage of 19 and 39 HP respectively. Check the original wall, blocked sight, blocked movement and collision for another shot. |
+| Empty lane after two intact walls | Three piercing pellets at six voxels per tick. The visible trail must cross the far face and finish in 19 ticks, with the same result as a skipped shot. |
+| Same two walls at 6, 16 and 100 voxels per tick | Flight takes 28, 11 and 2 ticks. A fast round can cross both walls in one tick. Damage, cost and RNG state must agree at all speeds and with skipped playback. |
+| Insufficient budget or failed terrain roll | Mark only walls the projectile actually crossed. Mission objectives still take normal damage. |
+| Wall pixels after sparks expire | Check the chipped or charred rim, redraw, fog of war, save and reload, the 16-mark cap and demolition of just one face. |
+| Three special pellets, then one special with two weak ordinary pellets | Three hits versus one. Follow-through cannot share a puncture. |
+| Solid wall inserted after aiming | The stock rifle still deals 39 HP. Live checks stop the configured piercing round and the three-pellet group, including arcing shots and skipped playback. |
+| Wall behind the projectile, then walls on both sides | A rear wall alone leaves the original hits intact. It cannot mask a new obstacle ahead. |
+| Two new 10-armour walls, one already passed | A 40-power penetrator pays for just the front wall and deals 29 HP in this lane. Test the same shot with two additional ordinary pellets. |
+| Two visible crossings, then the same shot with hidden tiles | Read map pixels at entry and exit. Count one extra stereo sample only on visible crossings. Compare HP, TU, XP, spawns and RNG across visible, hidden and mono runs. |
+| Piercing shell with three pellets | Confirm that zero volume silences the cue and that sound limits of 0, 1 and 2 allow exactly that many early samples in addition to the final impact. |
 | Two panels, then the same layout with a waypoint between them | Resetting the budget or spending ammo twice |
 | Armour 255 and a kinetic round with too little budget | Continuing through solid terrain |
 | Strong front and weak rear of one armour, then a 2×2 Reaper | Charging for the wrong side or hitting one body repeatedly |
@@ -154,6 +164,12 @@ dummy audio driver and inspecting the mixer channels. They cannot judge appearan
 
 ## Additional validation on the pinned revision
 
+An additional 32 pairs compared normal and skipped flight with 16 and
+64 pellets. The shotgun and combined builds each fired straight and
+arcing shots into new cover, then encountered solid and breakable panels
+on both sides of the moving shot. Both follow-through settings produced
+matching results across playback modes.
+
 The four configurations were built on Apple silicon from the same clean
 8.7.1 revision. Both install orders produced byte-identical source trees.
 Removing either patch left the other intact. The original UFO tests use
@@ -192,12 +208,13 @@ fixtures above. Campaign balance and other loadouts remain untested.
 
 ### Sanitizers
 
-The combined executable was also built with AddressSanitizer and
-UndefinedBehaviorSanitizer. AddressSanitizer reported no memory-access
+The piercing and combined wall checks used the combined executable with
+AddressSanitizer and UndefinedBehaviorSanitizer for 159 additional launches.
+AddressSanitizer reported no memory-access
 errors. Leak detection was disabled. UndefinedBehaviorSanitizer found
 a null member call while New Battle generates the squad. Unpatched OXCE
 reproduces it before shooting. On this revision, `SavedBattleGame.cpp`
-line 3032 calls `getGame()` before a battle state is attached. Both patches
+line 3032 (3062 with piercing applied) calls `getGame()` before a battle state is attached. Both patches
 leave that startup code alone. Run UBSan in recover mode to reach the
 projectile tests, and check its diagnostics separately from the exit code.
 

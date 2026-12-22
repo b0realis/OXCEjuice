@@ -17,8 +17,10 @@
 #include "Savegame/Tile.h"
 #include "Battlescape/BattlescapeState.h"
 #include "Battlescape/Camera.h"
+#include "Engine/Palette.h"
 #include "Battlescape/Explosion.h"
 #include "Battlescape/Map.h"
+#include "Battlescape/Pathfinding.h"
 #include "Battlescape/Projectile.h"
 #include "Battlescape/ProjectileFlyBState.h"
 #include "Battlescape/TileEngine.h"
@@ -62,7 +64,7 @@ static int playing(Mod *mod, int id)
 
 // Use a destructible west wall from this battle's terrain. A replacement
 // rubble tile may remain after the shot, so compare against the original.
-static MapData *placeWall(SavedBattleGame *battle, Position start, Position end, Tile *wall)
+static MapData *placeWall(SavedBattleGame *battle, Position start, Position end, Tile *wall, bool painted)
 {
 	auto *engine = battle->getTileEngine();
 	for (int i = 0; i < battle->getMapSizeXYZ(); ++i)
@@ -71,6 +73,15 @@ static MapData *placeWall(SavedBattleGame *battle, Position start, Position end,
 		auto *part = sample->getMapData(O_WESTWALL);
 		if (!part || part->isDoor() || part->isUFODoor() || part->getArmor() >= 100 || !part->getLoftID(6))
 			continue;
+		// The firing lane uses a full-height loft. Pick artwork with a solid
+		// face at the projected impact, not a fence or a window opening.
+		if (painted)
+		{
+			const auto sprite = sample->getSprite(O_WESTWALL);
+			if (!sprite || !sprite.getBuffer()[8 * sprite.getPitch() + 8]
+				|| !sprite.getBuffer()[8 * sprite.getPitch() + 7])
+				continue;
+		}
 		int id, set;
 		sample->getMapData(&id, &set, O_WESTWALL);
 		wall->setMapData(part, id, set, O_WESTWALL);
@@ -94,27 +105,27 @@ int main(int argc, char **argv) try
 	Options::baseYGeoscape = Options::baseYBattlescape = Options::displayHeight = Options::baseYResolution = 400;
 	// Private terrain copies must outlive the battle. Do not edit the shared dataset.
 	MapData stair(nullptr), fuel(nullptr);
-	Game game("Shotgun test");
-	State::setGamePtr(&game);
+	Game testGame("Shotgun test");
+	State::setGamePtr(&testGame);
 	Options::updateMods();
-	game.loadMods();
-	game.loadLanguages();
-	auto *mod = game.getMod();
+	testGame.loadMods();
+	testGame.loadLanguages();
+	auto *mod = testGame.getMod();
 	const auto *clip = mod->getItem("STR_RIFLE_CLIP", true);
 	require(clip->getShotgunPellets() == setting("TEST_COUNT"), "wrong clip rules");
 
 	// Use OXCE's New Battle generator, including the actual rules and map.
 	RNG::setSeed(7782);
-	game.setSavedGame(mod->newSave(DIFF_BEGINNER));
-	game.setState(new State);
+	testGame.setSavedGame(mod->newSave(DIFF_BEGINNER));
+	testGame.setState(new State);
 	auto *setup = new NewBattleState;
-	game.pushState(setup);
+	testGame.pushState(setup);
 	setup->init();
 	setup->btnOkClick(nullptr);
-	auto *battle = game.getSavedGame()->getSavedBattle();
+	auto *battle = testGame.getSavedGame()->getSavedBattle();
 	require(battle, "battle generation");
 	auto *state = new BattlescapeState;
-	game.setState(state);
+	testGame.setState(state);
 	battle->setBattleState(state);
 	battle->startFirstTurn();
 	state->init();
@@ -142,6 +153,10 @@ int main(int argc, char **argv) try
 		battle->getUnits()->push_back(unit);
 		return unit;
 	};
+	const bool retained = scene == "exit" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
+	const bool feedback = scene == "sparks" || scene == "hidden";
+	const bool twoWalls = scene == "bothSides" || scene == "breach";
+	const bool insert = scene == "insert" || scene == "insertArc" || scene == "behind" || twoWalls;
 	const bool line = scene == "line" || scene == "wideLine" || scene == "arc"
 		|| scene == "rear" || scene == "armour" || scene == "ally";
 	if (scene == "large" || scene == "wideLine")
@@ -164,7 +179,7 @@ int main(int argc, char **argv) try
 			require(tile && tile->getMapData(O_FLOOR) && !tile->getUnit(), "unexpected firing lane");
 			tile->setDiscovered(true, O_FLOOR);
 			// Give the lob test an open sky, independent of the generated roof.
-			if (scene == "lob")
+			if (scene == "lob" || scene == "insertArc")
 			{
 				for (int z = 1; z < battle->getMapSizeZ(); ++z)
 					for (auto part : {O_FLOOR, O_WESTWALL, O_NORTHWALL, O_OBJECT})
@@ -200,8 +215,8 @@ int main(int argc, char **argv) try
 	battle->getTileEngine()->calculateFOV(actor);
 	map->getCamera()->centerOnPosition(Position(edge - 6, y, 0));
 
-	int id = 100000;
-	BattleItem rifle(mod->getItem("STR_RIFLE", true), &id), ammo(clip, &id);
+	int itemId = 100000;
+	BattleItem rifle(mod->getItem("STR_RIFLE", true), &itemId), ammo(clip, &itemId);
 	rifle.setSlot(mod->getInventoryRightHand());
 	rifle.moveToOwner(actor);
 	rifle.setAmmoForSlot(0, &ammo);
@@ -209,17 +224,26 @@ int main(int argc, char **argv) try
 
 	Tile *wall = battle->getTile(start + Position(5, 0, 0));
 	MapData *barrier = nullptr;
+	int wallId = -1, wallSet = -1;
 	Tile *secondary = battle->getTile(start + Position(7, 0, 0));
 	if (setting("TEST_WALL") || scene == "chain")
 	{
-		barrier = placeWall(battle, start, end, wall);
-		const bool solid = scene == "solid" || scene == "lob";
-		if (scene == "plates" || solid || scene == "guided")
+		barrier = placeWall(battle, start, end, wall, retained);
+		const bool solid = insert || scene == "solid" || scene == "lob";
+		if (scene == "plates" || retained || scene == "objective" || feedback || solid || scene == "guided")
 		{
 			int id, set;
 			wall->getMapData(&id, &set, O_WESTWALL);
 			fuel = *barrier;
-			fuel.setArmor(solid ? 255 : 10);
+			if (retained || scene == "objective")
+			{
+				fuel.setFlags(false, true, false, 0, false, false, false, false, false);
+				fuel.setSpecialType(scene == "objective" ? MUST_DESTROY : TILE, O_WESTWALL);
+				fuel.setExplosive(0);
+				fuel.setBlockValue(0, 1, 10, 0, 0, 0);
+				fuel.setTUCosts(255, 255, 255);
+			}
+			fuel.setArmor(solid && scene != "breach" ? 255 : 10);
 			for (int height = 0; height < 12; ++height)
 				fuel.setLoftID(barrier->getLoftID(7), height);
 			fuel.setDieMCD(0);
@@ -227,6 +251,11 @@ int main(int argc, char **argv) try
 			wall->setMapData(barrier, id, set, O_WESTWALL);
 			if (!solid)
 				secondary->setMapData(barrier, id, set, O_WESTWALL);
+		}
+		if (insert)
+		{
+			wall->getMapData(&wallId, &wallSet, O_WESTWALL);
+			wall->setMapData(nullptr, -1, -1, O_WESTWALL);
 		}
 		if (scene == "chain")
 		{
@@ -244,7 +273,7 @@ int main(int argc, char **argv) try
 			secondary->setMapData(barrier, id, set, O_WESTWALL);
 		}
 		Options::forceFire = true;
-		game.setCtrlPressedFlag(true);
+		testGame.setCtrlPressedFlag(true);
 	}
 
 	// A neighbour outside the tight line of fire distinguishes actual splash
@@ -325,7 +354,7 @@ int main(int argc, char **argv) try
 		if (line && scene != "arc")
 		{
 			Options::forceFire = true;
-			game.setCtrlPressedFlag(true);
+			testGame.setCtrlPressedFlag(true);
 			action.target = neighbour->getPosition();
 		}
 		if (scene == "guided")
@@ -335,9 +364,9 @@ int main(int argc, char **argv) try
 			action.waypoints = {action.target, end};
 		}
 		action.updateTU();
-		const int hp = target->getHealth(), hits = target->getStatistics()->hitCounter;
+		const int hp = target->getHealth(), priorHits = target->getStatistics()->hitCounter;
 		const int xp = actor->getExpStats()->firing, tu = actor->getTimeUnits();
-		if (checkSounds)
+		if (checkSounds || feedback)
 		{
 			require(!Options::mute, "dummy audio unavailable");
 			Options::StereoSound = setting("TEST_STEREO") != 0;
@@ -354,9 +383,22 @@ int main(int argc, char **argv) try
 			require(map->getProjectile()->getParticle(0) == mod->getItem(trail, true)->getBulletSprite(),
 			        "wrong trail on the camera pellet");
 		// On unpatched OXCE the map always follows the lead pellet.
-		const Position last = map->getProjectile()->getPosition(100000).toTile();
+		const Position entry = map->getProjectile()->getPosition(100000);
+		const Position last = entry.toTile();
+		bool checked = false;
+		// Leave an empty lane after the last wall, with the original aim fixed.
+		if (scene == "exit")
+			require(battle->setUnitPosition(target, end + Position(0, 2, 0)), "cannot clear lane");
+		if (feedback)
+		{
+			for (auto *tile : {wall, secondary})
+				tile->setVisible((scene == "sparks" ? 1 : 0) - tile->getVisible());
+		}
 		const bool missed = !battle->getTile(last);
 		int ticks = 0, frames = 0, blasts = 0;
+		bool placed = false;
+		if (insert)
+			require(last == end, "expected a clear shot before adding cover");
 		bool collapsed = false;
 		while (!queue->getStates().empty())
 		{
@@ -365,13 +407,47 @@ int main(int argc, char **argv) try
 			if (flying)
 			{
 				++frames;
+				if (scene == "exit" && map->getProjectile()->getPosition().x > secondary->getPosition().toVoxel().x + 2)
+					checked = true;
+				// The shot already has its path. Test new cover in front, behind,
+				// and on both sides of the same in-flight projectile.
+				const bool wait = scene == "behind" || twoWalls;
+				if (insert && !placed && (!wait || map->getProjectile()->getPosition().toTile().x > start.x + 5))
+				{
+					placed = true;
+					wall->setMapData(barrier, wallId, wallSet, O_WESTWALL);
+					if (twoWalls)
+						secondary->setMapData(barrier, wallId, wallSet, O_WESTWALL);
+					if (scene == "insertArc")
+						for (int z = 1; z < battle->getMapSizeZ(); ++z)
+							battle->getTile(start + Position(5, 0, z))->setMapData(barrier, wallId, wallSet, O_WESTWALL);
+				}
 				if (n == 0)
 					map->draw();
 				// Mode 2 sends one click, even when a shot crosses several barriers.
-				if (skip == 1 || (skip == 2 && frames == 1))
+				if ((!insert || placed) && (skip == 1 || (skip == 2 && frames == 1)))
 					queue->getStates().front()->cancel();
 			}
 			queue->handleState();
+#ifdef OXCE_PROJECTILE_PIERCING
+			if (feedback && !checked && wall->getMapData(O_WESTWALL) != barrier)
+			{
+				checked = true;
+				auto *shot = map->getProjectile();
+				require(shot && shot->piercing, "expected continuing projectile");
+				const auto exit = shot->piercing->exitPoint();
+				require(exit.x > entry.x, "missing exit voxel");
+				map->invalidate();
+				map->draw();
+				for (auto point : {entry, exit})
+				{
+					Position pixel;
+					map->getCamera()->convertVoxelToScreen(point, &pixel);
+					require((map->getPixel(pixel.x, pixel.y) == Palette::blockOffset(1) + 1)
+					        == (scene == "sparks"), "incorrect piercing flash visibility");
+				}
+			}
+#endif
 			collapsed |= target->getStatus() == STATUS_COLLAPSING;
 			// Fast-forwarded shells expose all impact sprites before their first animation tick.
 			if (flying && !map->getProjectile() && setting("TEST_PAYLOAD"))
@@ -381,7 +457,7 @@ int main(int argc, char **argv) try
 				map->draw();
 			}
 			// The final direct hit keeps the normal ammo art.
-			if (checkSounds && flying && !map->getProjectile())
+			if (checkSounds && !feedback && flying && !map->getProjectile())
 			{
 				const auto &hits = *map->getExplosions();
 				const int early = setting("TEST_HIT_FRAME");
@@ -394,6 +470,14 @@ int main(int argc, char **argv) try
 			}
 		}
 		require(!map->getProjectile() && map->getExplosions()->empty(), "orphaned shot");
+		if (scene == "exit" && !skip)
+			require(checked, "pellet disappeared before emerging from the second wall");
+		if (feedback)
+		{
+			require(checked, "did not cross wall");
+			require(playing(mod, 13) == setting("TEST_SOUND_13"), "wrong piercing sound count");
+			SDL_PauseAudio(0);
+		}
 		// OXCE animates an AP death but immediately drops an HE casualty.
 		if (mixedKill)
 			require(target->getHealth() <= 0 && collapsed == (scene == "apKill"), "wrong killing pellet");
@@ -402,16 +486,39 @@ int main(int argc, char **argv) try
 			require(secondary->getMapData(O_WESTWALL) != barrier, "secondary panel survived");
 			require(!battle->getTileEngine()->checkForTerrainExplosions(), "unresolved chain reaction");
 		}
-		if (checkSounds)
+		if (checkSounds && !feedback)
 		{
 			require(playing(mod, 22) == setting("TEST_SOUND_22"), "wrong rifle impact count");
 			require(playing(mod, 13) == setting("TEST_SOUND_13"), "wrong cannon impact count");
 			SDL_PauseAudio(0);
 		}
+#ifdef OXCE_PROJECTILE_PIERCING
+		if (retained)
+		{
+			for (auto *panel : {wall, secondary})
+			{
+				auto pos = panel->getPosition();
+				auto *before = battle->getTile(pos - Position(1, 0, 0));
+				require(panel->getMapData(O_WESTWALL) == barrier, "piercing destroyed cover");
+				require(battle->getPathfinding()->isBlockedDirection(actor, before, 2), "puncture opened movement");
+				require(battle->getTileEngine()->horizontalBlockage(before, panel, DT_NONE) > 0, "puncture opened sight");
+				const auto *marks = battle->getWallMarks(pos, O_WESTWALL);
+				const bool paid = scene == "exit" || scene == "kept" || (scene == "keptOnce" && panel == wall);
+				require(bool(marks) == paid, "wrong pierced wall count");
+				if (marks)
+				{
+					require(marks->front().second == (clip->getPierceType() == 2), "wrong mark style");
+					require(battle->getTileEngine()->voxelCheck(marks->front().first, actor) == V_WESTWALL,
+					        "an unrelated shot can use the hole");
+				}
+			}
+		}
+#endif
 		require(20 - ammo.getAmmoQuantity() == (burst ? 3 : 1), "wrong ammo cost");
-		const int strikes = target->getStatistics()->hitCounter - hits;
+		const int strikes = target->getStatistics()->hitCounter - priorHits;
 		const int gained = actor->getExpStats()->firing - xp;
 		// An aimed blast can train on two hostiles. Extras share one further point.
+		require(!insert || placed, "missed wall insertion");
 		const int cap = twoEnemies ? 3 : 2;
 		require(gained <= cap * (burst ? 3 : 1), "pellet XP cap exceeded");
 		require(strikes <= std::max(1, clip->getShotgunPellets()) * (burst ? 3 : 1), "duplicate hits");
@@ -432,6 +539,62 @@ int main(int argc, char **argv) try
 	}
 	rifle.moveToOwner(nullptr);
 	rifle.setAmmoForSlot(0, nullptr);
+#ifdef OXCE_PROJECTILE_PIERCING
+	if (scene == "kept")
+	{
+		// Let the last 128 ms flash expire before sampling the permanent mark.
+		SDL_Delay(150);
+		map->think();
+		const Position pos = wall->getPosition();
+		const auto marks = *battle->getWallMarks(pos, O_WESTWALL);
+		const Position voxel = marks.front().first;
+		wall->setVisible(1 - wall->getVisible());
+		map->getCamera()->centerOnPosition(pos);
+		auto sample = [&]()
+		{
+			map->invalidate();
+			map->draw();
+			Position at;
+			map->getCamera()->convertVoxelToScreen(voxel, &at);
+			return std::make_pair(map->getPixel(at.x, at.y), map->getPixel(at.x - 1, at.y));
+		};
+		const auto marked = sample();
+		wall->setVisible(-1);
+		const auto hidden = sample();
+		wall->setVisible(1);
+		require(sample() == marked, "mark changed on redraw");
+		battle->clearWallMarks(pos, O_WESTWALL);
+		const auto clean = sample();
+		require(marked != clean && hidden == clean, "mark missing or drawn in fog");
+		require(marked.first > clean.first, "missing dark centre");
+		require(marks.front().second ? marked.second > clean.second : marked.second < clean.second,
+			"expected a singed beam rim or a bright chip");
+		for (const auto &mark : marks)
+			battle->markWall(mark.first, O_WESTWALL, mark.second);
+
+		YAML::YamlRootNodeWriter writer(1000000);
+		writer.setAsMap();
+		battle->save(writer["battleGame"]);
+		YAML::YamlRootNodeReader reader(writer.emit(), "piercing round trip");
+		SavedBattleGame restored(mod, testGame.getLanguage());
+		restored.load(reader["battleGame"], mod, testGame.getSavedGame());
+		restored.loadMapResources(mod);
+		const auto *saved = restored.getWallMarks(pos, O_WESTWALL);
+		require(saved && *saved == marks, "marks lost in save/load");
+		// Repeated bursts must not grow the save without bound. North and
+		// west marks belong to separate faces of the same tile.
+		for (int z = 0; z < 20; ++z)
+			restored.markWall(pos.toVoxel() + Position(8, 0, z), O_NORTHWALL, false);
+		restored.markWall(pos.toVoxel() + Position(8, 0, 19), O_NORTHWALL, false);
+		const auto *north = restored.getWallMarks(pos, O_NORTHWALL);
+		require(north && north->size() == 16 && north->front().first.z == pos.z * 24 + 4,
+			"marks are unbounded or duplicate");
+		restored.getTile(pos)->destroy(O_WESTWALL, TILE);
+		require(restored.getWallMarks(pos, O_NORTHWALL), "other face lost its marks");
+		require(!restored.getWallMarks(pos, O_WESTWALL), "mark survived demolition");
+		require(restored.getWallMarks(secondary->getPosition(), O_WESTWALL), "other wall lost its marks");
+	}
+#endif
 	return 0;
 }
 catch (const std::exception &error)
