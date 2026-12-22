@@ -1,8 +1,8 @@
-# Add shotgun pellets to a clean OXCE build
+# Add shotgun flight or piercing to clean OXCE
 
-This guide builds **OpenXcom Extended 8.7.1** with the [shotgun patch](shotgun.patch).
-It adds independent pellet flight and per-pellet effects. The game keeps its
-isometric view. No OpenXcom3D installation or save conversion is required.
+This guide builds **OpenXcom Extended 8.7.1** with independent shotgun flight,
+optional projectile piercing, or both. The game keeps its isometric view.
+No OpenXcom3D installation or save conversion is required.
 
 **Already building OXCE?** Put the `OXCEjuice` folder beside your clean checkout.
 If you are on the [tested revision](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782),
@@ -44,38 +44,60 @@ workspace/
 │   └── src/
 └── OXCEjuice/
     ├── shotgun.patch
+    ├── piercing.patch
     └── test-mod/ShotgunTest/
 ```
 
 ## 2. Apply the patch
 
-First check that the patch fits the source. This command makes no changes.
+Choose **one** block below and build once. Use a Git checkout so Git handles
+Windows project file line endings. The first command checks the source without
+changing it. If that check fails, stop. Reverse any older patch with the exact
+file originally applied, or start from a clean checkout.
+
+**Shotgun only**
 
 ```sh
 git apply --check --whitespace=error-all ../OXCEjuice/shotgun.patch
+git apply --whitespace=error-all ../OXCEjuice/shotgun.patch
 ```
 
-If it finishes without errors, apply it once and inspect the result.
-If you have an older patch installed, use that patch file to reverse it
-first, or start with a fresh clone.
+**Piercing only**
 
 ```sh
-git apply --whitespace=error-all ../OXCEjuice/shotgun.patch
-git diff --check
-git diff --stat
+git apply --check --whitespace=error-all ../OXCEjuice/piercing.patch
+git apply --whitespace=error-all ../OXCEjuice/piercing.patch
 ```
 
-`git diff --check` should print nothing. On the tested revision the summary
-lists **13 files**.
+**Both patches** (either order works)
+
+```sh
+git apply --check --whitespace=error-all ../OXCEjuice/shotgun.patch ../OXCEjuice/piercing.patch
+git apply --whitespace=error-all ../OXCEjuice/shotgun.patch ../OXCEjuice/piercing.patch
+```
+
+Inspect the result before building.
+
+```sh
+git diff --check
+git status --short
+```
+
+`git diff --check` should print nothing. The shotgun patch changes the 17 files
+in this table. The piercing patch creates `src/Battlescape/ProjectilePenetration.h`
+and `.cpp`. They appear in `git status --short` as new files. Keep both when
+moving or committing the change. CMake and the Visual Studio project include them.
 
 | Files under `src/` | Purpose |
 | --- | --- |
 | `Battlescape/ProjectileFlyBState.cpp` and `.h` | Trace each pellet, advance the flight and resolve hits in order. |
 | `Battlescape/Projectile.cpp` and `.h` | Track flight distance and recheck cleared terrain without rerolling aim. |
+| `Battlescape/BattlescapeGame.cpp` and `.h` | Keep each victim's death animation consistent with the pellet that killed it. |
 | `Battlescape/ExplosionBState.cpp` and `.h` | Finish casualties and spawn attempts once all impacts have resolved. |
+| `Battlescape/TileEngine.cpp` and `.h` | Apply each pellet blast once per standing unit at its strongest exposure. |
 | `Battlescape/Map.cpp` and `.h` | Draw visible trails and their shadows. |
 | `Engine/Sound.cpp` | Keep early impacts quiet in mono. |
-| `Mod/RuleItem.cpp` and `.h` | Load and validate the special count and five presentation rules. |
+| `Mod/RuleItem.cpp` and `.h` | Load the special count, follow-through, ordinary damage overrides and presentation rules. |
 | `Savegame/BattleUnit.h` | Preserve the aimed pellet's XP when it lands early. |
 | `Ufopaedia/StatsForNerdsState.cpp` | Show the overrides alongside OXCE's existing properties in debug mode. |
 
@@ -124,6 +146,11 @@ the `common`, `standard`, `UFO` and `TFTD` folders from `OpenXcom\bin`.
 
 ## 4. Verify the change in a battle
 
+**Piercing is disabled by default.** To try it alone use the [rifle clip
+example](PIERCING.md#try-it-in-ufo) in the optional test mod below. For both
+patches try the [combined rifle clip](COMBINED.md#try-a-mixed-shell). The unchanged test mod demonstrates
+shotgun flight only.
+
 For a quick check with vanilla UFO, create a separate `shotgun-profile`
 folder beside `OpenXcom`. Copy the original UFO data into its `UFO` folder
 and copy the entire `OXCEjuice/test-mod/ShotgunTest` folder into `mods`.
@@ -157,6 +184,8 @@ paths keep the test settings, mods and saves separate from your campaign.
 ..\build-shotgun\bin\OpenXcom.exe -data "$PWD\..\build-shotgun\bin" -user "$PWD\..\shotgun-profile" -config "$PWD\..\shotgun-profile\config" -master xcom1
 ```
 
+For the shotgun patch with the supplied test mod unchanged, check the following.
+
 1. Open **Mods**, select UFO and enable **Shotgun test**. Apply the changes.
 2. Start **New Battle**. Equip a rifle and a standard rifle clip. The test
    mod makes each round fire seven pellets.
@@ -175,10 +204,19 @@ Set `shotgunPelletSoundLimit: 0` to hear just the final hit. See the
 Disable the test mod after the check.
 Review any multi-pellet ammo with a blast radius or spawn effect before playing.
 Each pellet now carries those effects by default. Use `shotgunSpecialPellets: 1`
-to reserve them for the aimed pellet, or `0` for fixed direct hits. For repeatable
+to reserve them for the aimed pellet, or `0` for direct hits only. Paths stay fixed
+by default. Set `shotgunFollowThrough: true` to let special pellets on straight
+paths use holes opened by earlier impacts in the same shell.
+
+You can omit both `shotgunNormalDamageType` and `shotgunNormalPower`. Ordinary
+pellets then inherit the ammo's full damage rules and power. The [mixed shell
+example](README.md#mixed-shell-example) shows how to override either. For repeatable
 comparisons, see the [automated test instructions](tests/README.md).
 
 ## 5. Undo the patch
+
+Either patch can be removed first. To remove piercing, substitute
+`piercing.patch` in both commands below. To remove both, repeat with the other file.
 
 Keep the exact patch you applied. If the source files are still as patched,
 run the following from `OpenXcom`. Stop if the reverse check reports an error.
@@ -189,7 +227,7 @@ git apply --reverse ../OXCEjuice/shotgun.patch
 git diff --stat
 ```
 
-On the original clean checkout the diff should now be empty. Rebuild using
+After removing all patches, `git status --short` should be empty. Rebuild using
 step 3 to replace the patched executable. On Windows copy the rebuilt executable
 to the test installation again.
 

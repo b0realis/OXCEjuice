@@ -1,10 +1,21 @@
-# Shotgun regression test
+# Shotgun and piercing regression tests
 
 This optional test drives OXCE's New Battle generator, projectile states, map drawing
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
-UFO game files. The game patch installs none of these test files.
+UFO game files. Neither patch installs these test files.
 
-## Build the two test executables
+The complete run on the pinned OXCE revision used **524 game launches**.
+A launch may replay many seeds or a single placement. These counts describe
+the automated fixtures, not a number of full missions.
+
+| Executable | Launches | Purpose |
+| --- | ---: | --- |
+| Stock OXCE | 31 | Establish unmodified controls and reproduce the original wall and map-edge cases. |
+| Shotgun only | 168 | Check independent paths, mixed damage, XP, payloads and presentation. |
+| Piercing only | 61 | Check single rounds and stock shotguns with piercing disabled or inapplicable. |
+| Both patches | 264 | Repeat the shotgun suite, then test independent piercing budgets and shared openings. |
+
+## Build four clean configurations
 
 Run the following from the OXCEjuice directory on macOS or Linux. Change the first two
 paths to point at a local upstream checkout and the original UFO data directory.
@@ -17,14 +28,19 @@ ufo=/path/to/UFO
 base=f0134ef8065799c7723953d64b565f7832bfd782
 work=$(mktemp -d)
 echo "Test builds in $work"
-for variant in stock patched
+for variant in stock patched piercing both
 do
     src="$work/$variant"
     mkdir "$src"
     git -C "$oxce" archive "$base" | tar -xf - -C "$src"
-    if [ "$variant" = patched ]; then
-        git -C "$src" apply --whitespace=error-all "$PWD/shotgun.patch"
-    fi
+    # Honour OXCE's .gitattributes for CRLF Visual Studio project files.
+    git -C "$src" init -q
+    case "$variant" in
+        patched|both) git -C "$src" apply --whitespace=error-all "$PWD/shotgun.patch" ;;
+    esac
+    case "$variant" in
+        piercing|both) git -C "$src" apply --whitespace=error-all "$PWD/piercing.patch" ;;
+    esac
     mv "$src/src/main.cpp" "$src/src/oxce-main.inc"
     cp tests/shotgun.cpp "$src/src/main.cpp"
     # The test supplies its own main, so omit the Cocoa launcher on macOS.
@@ -35,13 +51,51 @@ do
     cmake --build "$src/build" -j4
 done
 python3 tests/check.py "$work/stock/build/bin/openxcom" \
-    "$work/patched/build/bin/openxcom" "$ufo"
+    "$work/patched/build/bin/openxcom" "$ufo" \
+    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom"
 ~~~
 
-The two copies use a test entry point in place of the usual menu. Supply any additional
+Each copy uses a test entry point in place of the usual menu. Supply any additional
 CMake flags your installation needs to link SDL and its codecs. The runner creates a
 temporary profile, links the UFO folder, copies ShotgunTest and writes temporary rules.
-It removes the profile on exit. The two build directories remain under the printed path.
+It removes the profile on exit. The build directories remain under the printed path.
+To run only the original shotgun suite, build stock and patched, then omit the
+last two executable paths. The optional pair runs that suite against the
+combined build and then exercises piercing on its own and with pellets.
+
+### Piercing checks
+
+All four sources come from the same revision. The test replays the same
+shots with slow flight and with flight skipped. It compares all reported
+fields including the final combat RNG state, apart from the animation length.
+The [worked examples](../PIERCING.md#what-the-tests-measure) show the expected
+damage through two 10-armour barriers and a line of two targets.
+
+| Test scene | Regression caught |
+| --- | --- |
+| Rules omitted, zero or invalid | Unintentional changes to stock or shotgun-only results |
+| Two panels, then the same layout with a waypoint between them | Resetting the budget or spending ammo twice |
+| Armour 255 and a kinetic round with too little budget | Continuing through solid terrain |
+| Strong front and weak rear of one armour, then a 2×2 Reaper | Charging for the wrong side or hitting one body repeatedly |
+| Allied rear target | Accidentally granting immunity to friendly fire |
+| One click to skip a round crossing two panels | Resuming animation at the next contact. A single click and a click on every tick must match even in frame count. |
+| Curved shot, burst and skipped playback | Rerolling the path or letting animation affect damage |
+| Ctrl-aim over an indestructible wall under open sky | Two straight pellets stop. Two arcing pellets hit for 34 HP total. Repeat with just one piercing pellet. |
+| 12 power exhausted by distance | An ordinary lead pellet still dealing damage or an exhausted penetrator spawning a grenade. The original aimed special direct shot retains its stock result. |
+| AP entry kill on a round carrying HE | Using the later blast's animation for the earlier fatal wound |
+| HE, item and unit payloads, then a map exit | Premature, repeated or off-map payloads |
+| Three pellets with 0, 1, 2 or 3 special | Sharing power, or allowing ordinary pellets to pierce |
+
+In this fixture the first unit loses 53 HP to the three pellets. As the
+special count rises from zero to three, the rear unit loses 0, 17, 35
+and 52 HP. The same shell awards two firing XP in each case.
+
+The [combined wall test](../COMBINED.md#one-wall-two-ways-through) uses the
+same staggered spread for every comparison. The first pellet can spend
+its own power to cross. A later one can reuse the opening only with
+follow-through and a special slot. Each case runs at speed 2 and again
+with flight skipped. The runner compares damage, deaths, spawns, XP,
+ammunition, TU, blast counts and final RNG state.
 
 ## Regression cases
 
@@ -52,10 +106,10 @@ for the fatal hit check.
 
 | Case | Expected result |
 | --- | --- |
-| Ordinary rounds and single-pellet shells | The same hits, damage, firing XP, TU, flight frames, off-map flag and deaths as stock for snap shots and three-round bursts. |
+| Ordinary rounds and single-pellet shells | The same hits, damage, stun, firing XP, TU, flight frames, off-map flag and deaths as stock for snap shots and three-round bursts. |
 | Seven pellets, both spread modes | A target on the last column can be hit even when the stock aimed pellet left the map. A flight should last more than one frame. |
 | Normal versus skipped flight | The same outcomes and final combat RNG state at 11 tiles and at three tiles, including close-range bursts. |
-| Ammo, XP and cleanup | One round per snap shot or three per burst. At most two firing XP per shell in this fixture. No duplicate hits, leftover projectiles or unfinished hit animations. |
+| Ammo, XP and cleanup | One round per snap shot or three per burst. At most two firing XP per shell against one target. No duplicate hits, leftover projectiles or unfinished hit animations. |
 | Fatal secondary hit | On seed 10001, with test power raised to 250, the aimed pellet misses the map. A secondary pellet kills the target and the state queue finishes. |
 | Pellet sprites | The aimed pellet keeps the rifle trail in a tight group. On seed 10001 the camera follows a secondary pellet with the pistol trail when configured through either `bulletSprite` or `shotgunPelletSprite`. |
 | Impact sounds | In mono and stereo, the dummy SDL mixer receives four early samples and a final one. With `shotgunPelletSound: 13` the mix contains four cannon impacts and one rifle hit. With `-1` only the rifle hit remains. Setting just `hitSound: 13` changes all five. |
@@ -69,10 +123,19 @@ for the fatal hit check.
 | --- | --- |
 | Two spread modes, 48 seeds each | Speeds 2, 6 and 20, and a fast round with vapour, agree with skipped playback on every recorded field except animation duration. |
 | Seven simultaneous contacts with a west wall | In the stock control, the aimed pellet destroys the wall and six extras hit behind it. The patched group breaks the wall with no rear hits. |
-| Nine staggered contacts, direct and explosive variants | A weak shell leaves the wall standing. With higher power and two special pellets, the third path stops. With three special pellets or the default it hits the rear target once. The result survives fast-forward. |
+| Nine staggered contacts, direct and explosive variants | A weak shell leaves the wall standing. The third path stops by default. With `shotgunFollowThrough: true` it reaches the rear target only if special. Test zero, two, three and all special pellets with normal and skipped playback. |
+| 2×2 Reaper | Three blasts and seven direct impacts cause 505 damage and two firing XP. Also check three pellets with zero, one and three special. |
+| Off-centre Reaper | At radius two the blast misses. At three it deals 11 splash damage. At four the far corner is reached first, yet the stronger near-side exposure still gives exactly 11. |
+| Raised floor | A Sectoid protruding into the next level takes one hit per blast. Three blasts inflict 164 damage for two firing XP. |
+| Two enemies | The aimed explosion earns credit for both hostiles. Extras share one more point, for three firing XP total. |
+| Explosive terrain | The shell breaks two explosive panels in succession. The target behind them takes blast damage with no direct pellet hit. The explosion queue drains. |
 | One explosive pellet | The default matches stock including XP and combat RNG. An explicit zero special pellets suppresses splash and spawning. |
 | Ten pellets, three special | Ten contacts, three blast sprites, three spawned Sectoids, three smoke grenades and two firing XP. A bystander takes splash damage. |
 | Five pellets, zero, one or all special | Unit, item and blast counts match the configured number. No special pellets means no splash damage. Omission, `-1` and an oversized count each give five. |
+| Mixed damage | With two HE and three ordinary pellets, switch the ordinary hits between inherited damage, AP and stun. The two blasts and bystander damage stay the same. Check health and stun separately at both playback speeds. |
+| Optional fields | Omit either or both, reset inherited overrides with `-1`, set zero base power and check all-special and all-ordinary shells, including a single ordinary pellet. |
+| Power modifiers | A base of four with a flat bonus of five matches a base of nine. Range falloff still reduces damage. A weapon with `ignoreAmmoPower` supplies both groups. |
+| Fatal impact | Mixed HE and AP shells produce a normal collapse for an AP kill and immediate death for an HE kill, independent of playback speed. |
 | Spawn safety | At the end of the shot every newly created unit is at full health with zero stun. |
 | Aimed pellet off map | When only the aimed pellet carries a spawn effect, later hits cannot inherit it. With all special, the same shot creates items. |
 
@@ -91,15 +154,56 @@ dummy audio driver and inspecting the mixer channels. They cannot judge appearan
 
 ## Additional validation on the pinned revision
 
-The paired suite passed on Apple silicon with original UFO data. The speed
+The four configurations were built on Apple silicon from the same clean
+8.7.1 revision. Both install orders produced byte-identical source trees.
+Removing either patch left the other intact. The original UFO tests use
+the engine's projectile states, terrain and damage routines with dummy SDL
+video and audio drivers. The figures below describe the shotgun suite. The speed
 check alone compares 384 pairs of actions with the same seeds. An additional
 stress run compared 96 slow and skipped pairs with 2, 20 and 64 pellets, both
 spread modes and both snap shots and bursts. All matched. Use the unmodified
 revision above as the stock control. The grenade and unit counts
 depend on the free space in this specific test battle.
 
-AddressSanitizer reported no memory-access errors during the paired checks. Leak detection
-was disabled. UndefinedBehaviorSanitizer found a pre-existing null member call while New
-Battle generates the squad. Stock OXCE reproduces it before shooting. On this revision,
-`SavedBattleGame.cpp` line 3032 calls `getGame()` before a battle state is attached.
-The pellet patch leaves that startup code alone.
+A separate instrumented run counted 19 damage applications and five firing
+XP on the Reaper before the per-unit correction. With the same ten pellets
+the count fell to ten applications and two XP. The first run counted the
+Reaper's four tiles separately for each of the three explosions.
+
+### Local mod checks
+
+These earlier shotgun-only checks used installed mods in separate New Battles.
+They do not measure piercing in those mods. They are additional
+to the UFO suite above. Each loadout fired 12 seeded snap shots in a clear
+lane with normal playback, then repeated them with flight skipped. Combat
+results and final RNG state matched in all 120 pairs. With both ordinary
+pellet settings absent, all previously recorded combat fields also matched
+the build made just before these two overrides were added.
+
+| Mod | Loadouts | Matched pairs |
+| --- | --- | ---: |
+| X-Piratez o2 | Sawed-off with standard, acid and nuke buckshot, UAC shotgun with nuke shells | 48/48 |
+| The X-Com Files 4.2 | Shotgun, human sonic shotgun and toxigun | 36/36 |
+| Final Mod Pack 4.1 | Shotgun, pump action and plasma caster | 36/36 |
+
+All ten loadouts resolved as direct damage, even the nuke shells. The
+explosion, spawning and chain-reaction checks use the controlled UFO
+fixtures above. Campaign balance and other loadouts remain untested.
+
+### Sanitizers
+
+The combined executable was also built with AddressSanitizer and
+UndefinedBehaviorSanitizer. AddressSanitizer reported no memory-access
+errors. Leak detection was disabled. UndefinedBehaviorSanitizer found
+a null member call while New Battle generates the squad. Unpatched OXCE
+reproduces it before shooting. On this revision, `SavedBattleGame.cpp`
+line 3032 calls `getGame()` before a battle state is attached. Both patches
+leave that startup code alone. Run UBSan in recover mode to reach the
+projectile tests, and check its diagnostics separately from the exit code.
+
+To repeat this check with Clang, configure the combined source in a
+separate build directory with `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`
+in addition to the normal build flags. Build the test entry point as above
+and pass that executable as the last argument to `check.py`. The recorded
+run used `ASAN_OPTIONS=detect_leaks=0` and `UBSAN_OPTIONS=halt_on_error=0`.
+Use the same flags on the stock control to isolate startup diagnostics.

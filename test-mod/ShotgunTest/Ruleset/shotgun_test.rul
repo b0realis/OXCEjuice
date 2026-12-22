@@ -12,19 +12,59 @@ items:
     # Roles follow launch order. An aimed miss loses its payload.
     # shotgunSpecialPellets: 0  # Oxce3D-style direct buckshot, all stops fixed.
     # shotgunSpecialPellets: 1  # Only the aimed pellet has the old OXCE payload.
-    # shotgunSpecialPellets: -1 # Every pellet can use a hole opened earlier.
+    # shotgunSpecialPellets: -1 # Every pellet carries the configured payload.
+
+    # Optional. Only later special pellets can use an earlier hole in a wall.
+    # shotgunFollowThrough: true  # Off by default. Ordinary pellets always stop.
 
     # Mixed example. Replace the fields beneath STR_RIFLE_CLIP with these fields.
-    # The first three pellets can explode. The other seven deal direct damage.
+    # The first three can explode. The other seven deal direct AP damage.
     # shotgunPellets: 10
     # shotgunSpecialPellets: 3
-    # damageType: 3
-    # power: 18
+    # shotgunFollowThrough: false # Keep all ten stops fixed.
+    # damageType: 3                # HE for the three special pellets
+    # power: 18                    # Base power per special pellet
+    # shotgunNormalDamageType: 1   # AP for the other seven
+    # shotgunNormalPower: 12       # Base power per ordinary pellet
     # blastRadius: 2
     # hitAnimation: 0               # Explosion art in X1.PCK
     # shotgunPelletHitAnimation: 26 # Direct impacts in SMOKE.PCK
+
+    # Either ordinary setting can be omitted. With the example above:
+    #   Omit shotgunNormalPower      -> AP at 18.
+    #   Omit shotgunNormalDamageType -> direct HE at 12.
+    #   Omit both                    -> direct HE at 18.
+    # Omitted type keeps damageAlter. An explicit ID uses its base type.
+    # Use -1 to clear an override inherited from a parent. Power 0 is valid.
+    # Bonuses and falloff still apply. ignoreAmmoPower uses weapon power.
+    # Default special count = all, so no ordinary overrides apply until
+    # shotgunSpecialPellets is smaller than shotgunPellets.
+
+    # More ideas. Edit the mixed example above, keeping only one of each key.
+    # Set shotgunSpecialPellets to 1 for one special and nine ordinary hits.
+    # Plasma and stun: damageType 5, shotgunNormalDamageType 6, blastRadius 0.
+    #   Use hitAnimation 26 for direct shots. Plasma can still kill the target.
+    # Corrosive canister: damageType 8, blastRadius 2, shotgunNormalDamageType 1.
+    # Brood shell: keep HE, use shotgunNormalDamageType 8 and enable spawnUnit below.
+    # Ordinary hits never explode, spawn or follow through.
 
     # Optional on either shell. Only special hits try to spawn a unit.
     # Placement happens after the last impact, protecting it from this shell.
     # spawnUnit: STR_SECTOID_SOLDIER
     # spawnUnitChance: 100
+
+    # With both patches, add these three fields to the seven-pellet demo.
+    # Two kinetic pellets each start with 125 points. The other five stop.
+    # shotgunSpecialPellets: 2
+    # pierceType: 1
+    # piercePowerCap: 125
+    #
+    # Try pierceType 2 for a beam. It spends the same budget but keeps
+    # normal damage at range. A zero cap starts with the firing power.
+    # To allow later special pellets through earlier holes as well,
+    # uncomment shotgunFollowThrough above. It works without piercing too.
+    #
+    # With the HE example, pierceAOEDamageType: 1 gives direct AP entry
+    # hits and one HE blast at the final stop of each special pellet.
+    # For piercing.patch alone, remove all shotgun fields. Keep only
+    # pierceType and piercePowerCap under the rifle clip's type.

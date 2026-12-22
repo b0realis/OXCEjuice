@@ -1,6 +1,12 @@
 # OXCEjuice
 
-**Shotgun pellets in flight, for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
+**Independent shotgun pellets and optional projectile piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
+
+| Patch | Install it for |
+| --- | --- |
+| [shotgun.patch](shotgun.patch) | Separate pellet paths, mixed payloads and optional follow-through. |
+| [piercing.patch](piercing.patch) | Opt-in rounds that spend power to cross units and cleared terrain. [Rules and examples](PIERCING.md). |
+| [Both, in either order](COMBINED.md) | Only special pellets can pierce. Each gets its own budget. [Worked wall example](COMBINED.md#one-wall-two-ways-through). |
 
 [shotgun.patch](shotgun.patch) brings independent pellet flight from
 [Oxce3D](https://github.com/b0realis/OpenXcom3D) to OXCE's isometric battlescape.
@@ -12,42 +18,53 @@ The patch needs no Oxce3D files or save conversion.
 multi-pellet ammunition. Review shells with a blast radius or spawn effect before
 using them in a campaign. The previous binary does not implement these rules.
 
-**[Install the shotgun patch on a clean OXCE checkout](INSTALL.md)** · Linux, macOS and Windows
+**[Install either or both patches on a clean OXCE checkout](INSTALL.md)** · Linux, macOS and Windows
 
 | Before: the blast lands the moment it is fired | After: the pellets fly, and land where their paths end |
 | :---: | :---: |
 | ![Unpatched OXCE: a rifle made to fire seven pellets; the target is hit the instant the shot is fired](pictures/before.png) | ![Patched: the seven pellets fly as a cluster across the desert and land round the target](pictures/after.png) |
 
-## What changes in play
+## What the shotgun patch changes in play
 
 All pellets leave the muzzle together. Each follows its own path and can hit
 even if the aimed pellet leaves the map. A short path can finish while the rest
 of the shell is still in flight. Changing playback speed or skipping the flight
 preserves the order of impacts.
 
-**Can two pellets get through one wall?** Suppose the first pellet knocks a
-hole in a wall. A special pellet reaching that voxel later can fly through
-the hole. An ordinary pellet stops where the wall stood. If both reach it at
-the same time, both stop, even if the first damage roll destroys the wall.
-Neither type passes through intact cover or a unit.
+**Can a later pellet use a hole in a wall?** By default, every pellet stops
+at the contact calculated at launch. Set `shotgunFollowThrough: true` to let
+a **special** pellet on a straight path fly through a hole made by an earlier
+impact. An ordinary pellet always stops at its original contact, even if it
+helped break the wall. Pellets arriving together cannot open a path for one
+another. With the shotgun patch alone, even the pellet that breaks a wall stops there.
 
-The weapon spends the usual ammo and time units. OXCE still calculates armour,
-damage, casualties and XP. The aimed pellet keeps its own XP. All extra pellets
-together can earn at most one more point per stat, as in OXCE.
+**What happens to a large target?** Each explosive pellet in a spread can
+damage a standing unit once, even if it occupies four tiles or sticks up
+through a floor. OXCE rolls damage using the strongest blast that reached it
+after cover. A second pellet has its own blast. Terrain and loose items still
+take damage per tile. Single-projectile weapons, grenades and secondary terrain
+explosions keep their usual OXCE behaviour.
+
+**What does a shell cost?** The weapon pays its usual ammunition and TU cost.
+The aimed pellet's first hit keeps its OXCE experience, including credit
+for several victims of a blast. Extra pellets and piercing continuations
+share at most one more point per stat. A piercing round fired on its own
+has one shared cap for all its hits.
 
 ## Shotgun rules for modders
 
 Set **`shotgunSpecialPellets`** on the ammo. The count includes the aimed pellet.
 The first N pellets in launch order are special. A miss spends its slot. A
 special pellet only explodes if the ammo has a blast radius. Ordinary pellets
-still use the ammo's damage type and power for a direct hit.
+deal direct damage. They use the ammo's type and power unless you override them.
 
 | Goal | Rules for a ten-pellet shell |
 | --- | --- |
-| All ten can exploit a breach and carry configured effects | Omit `shotgunSpecialPellets` or set it to `-1`. Larger counts stop at ten. |
+| All ten carry the configured effects | Omit `shotgunSpecialPellets` or set it to `-1`. Larger counts stop at ten. |
 | Approximate the original OXCE aimed pellet's exclusive payload | Set `shotgunSpecialPellets: 1`. The other nine still fly and deal direct damage. |
 | Three explosive pellets and seven direct-damage pellets | Set `shotgunSpecialPellets: 3` on explosive ammunition. |
 | Fixed paths like Oxce3D's **Shotgun pellets in flight** for ordinary buckshot | Use direct damage and `shotgunSpecialPellets: 0`. Every path stays fixed. No pellet explodes or spawns anything. |
+| Allow special pellets to use an earlier opening | Add `shotgunFollowThrough: true`. The default is `false`. With zero special pellets it has no effect. |
 
 On the pinned OXCE revision only direct-damage shells trace extra pellets,
 and only after an aimed hit on the map. For **one explosion and no extra
@@ -55,6 +72,31 @@ hits** use `shotgunPellets: 1` on explosive ammo. For direct buckshot, setting
 one special pellet approximates the old division of roles. It keeps independent
 flight and the fix for missed aimed pellets. A one-pellet shell without an
 override still uses OXCE's instant path.
+
+### Optional damage for ordinary pellets
+
+**Both settings can be omitted.** Use either on its own or set both on the
+ammo. First set `shotgunSpecialPellets` below the total count. If all pellets
+are special (the default), these settings have no effect.
+
+| Ammo rule | When set | When omitted |
+| --- | --- | --- |
+| `shotgunNormalDamageType` | Select a standard OXCE damage type by ID (0–19). This starts from that type's own rules. | Use the ammo's full `damageType`, including its local `damageAlter` changes. |
+| `shotgunNormalPower` | Set the base power per ordinary pellet. Zero is a valid base. | Use the ammo's `power`. |
+
+OXCE still applies damage bonuses, range falloff and armour. For compatibility,
+the aimed special pellet of a direct, non-piercing shell keeps OXCE's zero-distance
+damage calculation. Ordinary and piercing pellets pay for the distance travelled,
+including any earlier guided legs. A weapon with
+`ignoreAmmoPower: true` supplies the power for both groups. If an inherited
+item already sets an override, use `-1` on that field to clear it. An explicit
+type ID, even the same ID as the ammo's, selects the base type without the
+ammo's `damageAlter`.
+
+Ordinary hits never trigger a blast, spawning or follow-through, even with
+an area damage type. Special pellets keep the normal ammunition settings.
+For example, the following shell has three HE charges at power 18 and seven
+AP pellets at power 12.
 
 ### Mixed shell example
 
@@ -65,16 +107,31 @@ apply to each blast, so ten full-power blasts can be much stronger than one.
 items:
   - type: STR_RIFLE_CLIP
     shotgunPellets: 10
-    shotgunSpecialPellets: 3  # Aimed pellet and two others
-    damageType: 3             # UFO high explosive
-    power: 18
+    shotgunSpecialPellets: 3      # Aimed pellet and two others
+    shotgunFollowThrough: false   # Set true to let those three use earlier holes
+    damageType: 3                 # UFO high explosive
+    power: 18                     # Per HE charge
+    shotgunNormalDamageType: 1    # Optional. AP for the seven ordinary hits
+    shotgunNormalPower: 12        # Optional. Base power of each AP pellet
     blastRadius: 2
-    hitAnimation: 0           # Blast frames in X1.PCK
+    hitAnimation: 0               # Blast frames in X1.PCK
     shotgunPelletHitAnimation: 26  # Direct impact frames in SMOKE.PCK
     # Optional. Each special hit tries once after the whole shell lands.
     # spawnUnit: STR_SECTOID_SOLDIER
     # spawnUnitChance: 100
 ```
+
+Omit just `shotgunNormalPower` and the AP pellets start at 18. Omit just
+`shotgunNormalDamageType` and they deal direct HE damage at 12. Omit both and
+they deal direct HE damage at 18. The first three keep their blasts in all
+four cases.
+
+| Idea | Special pellet settings | Ordinary pellet settings |
+| --- | --- | --- |
+| Breaching shell | One HE charge (`damageType: 3`) | AP shot (`shotgunNormalDamageType: 1`) stops at the original wall. The next shell can use the hole. |
+| Capture round | One plasma hit (`damageType: 5`) | Stun pellets (`shotgunNormalDamageType: 6`) can knock out a survivor. The plasma hit can still kill. |
+| Corrosive canister | Acid (`damageType: 8`) with a small blast radius | Low-power AP fragments (`shotgunNormalDamageType: 1`) |
+| Brood shell | One special pellet with `spawnUnit` | Acid droplets (`shotgunNormalDamageType: 8`). The spawn arrives after all hits. |
 
 Unit and item spawns use OXCE's normal chance, faction and placement rules.
 Each eligible impact records its own location. All the shell's damage finishes
@@ -119,7 +176,7 @@ at launch by the smaller of the limit and the number of extra pellets. A miss
 doesn't make the remaining impacts louder. Each shell in a burst starts fresh.
 The final hit uses its regular sound. OXCE resolves mod
 resource offsets and underwater assets as usual. The Ufopaedia's **Stats for Nerds**
-debug view shows the effective special count and presentation settings.
+debug view shows the special count, follow-through, ordinary damage and presentation settings.
 
 ### Other OXCE controls
 
@@ -150,7 +207,12 @@ git apply --whitespace=error-all ../OXCEjuice/shotgun.patch
 git diff --check
 ```
 
-To undo the patch, run `git apply -R ../OXCEjuice/shotgun.patch` from OpenXcom and rebuild.
+For piercing only, use `piercing.patch` in both commands. For both features,
+repeat with the second patch before building. Keep the two new
+`ProjectilePenetration` source files when copying changes.
+
+To undo a patch, run `git apply -R ../OXCEjuice/shotgun.patch` or
+`git apply -R ../OXCEjuice/piercing.patch` from OpenXcom and rebuild.
 If you applied an older OXCEjuice patch, reverse it with that original patch file first.
 
 ## Try it
@@ -167,25 +229,39 @@ Keep `shotgunPellets: 7`. Disable the test mod before returning to normal play.
    uses the original target with successively lower accuracy. Mode 1 groups
    around the aimed endpoint using the weapon's choke. The camera follows
    the hit nearest the aim point. Each trail gets its own visibility check.
-2. **Schedule.** `advancePellets` compares squared muzzle-to-contact distances.
-   At equal speed this orders straight paths without rounding to frames. It
-   checks every contact at the same distance before rolling damage in launch
-   order. Playback controls how many groups run per tick.
-3. **Check cover.** `recheckTerrain` tests a special pellet's original terrain
-   voxel when it is due. Only an empty voxel triggers another trace along the
-   original ray. The new contact must be farther away. No new accuracy roll,
-   unit penetration or armour bypass is involved. Curved shots keep their
-   original stops.
+2. **Schedule.** `advancePellets` orders straight shots by squared distance
+   from the muzzle. For an arcing weapon, every pellet follows its own curve
+   and uses the distance travelled along it. Contacts at equal distances
+   check cover together, then roll damage in launch order. Playback controls
+   how many groups run per tick.
+3. **Check cover.** With follow-through enabled, `recheckTerrain` tests a
+   special pellet's original terrain voxel on arrival. Only an empty voxel
+   triggers a new trace along the same ray. Its endpoint must be farther
+   away. The engine keeps the original aim roll. Curved shots do not use follow-through.
 4. **Resolve.** `hitPellet` reads the path endpoint and full path length
    independently of the animation cursor. It calls OXCE's `TileEngine::hit`
    or `TileEngine::explode`. Sound variants and vapour use cosmetic randomness.
    One `ExplosionBState` handles casualties, weapon lowering and pending spawns
-   for the shell. The next shot starts with a fresh budget.
+   for the shell. A fatal AP hit keeps its normal collapse animation even
+   when a special pellet in that shell explodes. The next shot starts fresh.
 
-Planning the spread before damage can change random-number order and results relative
-to stock OXCE. The comparison below measures a specific failure at the map edge.
+**Why keep piercing separate?** In [pWWWa's piercing prototype](https://github.com/pwwwa/oxce-brutal-ai-akimbo-test/blob/713bef7e3b98613d768293508ffd81d0ceebbc60/README.md#L48-L58)
+a projectile can spend some of its power on a hit and keep moving. That
+revision excludes shotguns. Our [optional implementation](PIERCING.md) also
+supports special pellets when both patches are installed. The two rules answer
+different questions. Can this round punch through its own obstacle? Can a later
+pellet use a hole another pellet made? Both are off by default. See the
+[combined guide](COMBINED.md) for a loadout, a wall test and a tour of the code.
+
+Planning the spread before damage can change random-number order and results
+relative to stock OXCE. The comparison below measures a specific failure at
+the map edge.
 
 ## Checked against OXCE
+
+The [four-build test suite](tests/README.md) compares stock OXCE, each
+patch alone and both together. See [piercing results](PIERCING.md#what-the-tests-measure)
+for the two-wall and two-unit tests.
 
 On Apple silicon, a generated UFO battle put the target 11 tiles away on the last column.
 Both builds used the same 48 seeds per mode. The aimed pellet left the map in the same
@@ -198,7 +274,9 @@ Both builds used the same 48 seeds per mode. The aimed pellet left the map in th
 
 In a tight seven-pellet group fired at a destructible wall, stock OXCE scored
 six hits behind it. The patch scored zero for simultaneous contacts. In a wider
-spread the later third pellet reached the rear target only when special.
+spread the third pellet reached the rear target only when it was special
+**and** follow-through was enabled. Setting the count to two kept it blocked,
+as did setting the count to three with follow-through off.
 The [regression checks](tests/README.md) use actual UFO data. They also compare
 combat RNG, damage, XP, burst costs, splash damage, spawns and presentation.
 

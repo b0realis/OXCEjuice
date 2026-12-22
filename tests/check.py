@@ -21,12 +21,13 @@ class Shot(NamedTuple):
     units: int
     items: int
     splash: int
+    stun: int
     seed: int
 
 
 def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, lethal=False,
         extra="", trail="", sounds=None, stereo=False, hit_frame=26, speed=0, wall=False,
-        offset=0, payload=False):
+        offset=0, payload=False, scene=""):
     # Both builds get identical rules, including a non-default choke for mode 1.
     clip = f"    shotgunPellets: {count}\n    shotgunBehavior: {mode}\n"
     clip += extra
@@ -38,7 +39,7 @@ def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, let
     env = dict(os.environ, HOME=str(profile), XDG_DATA_HOME=str(profile),
                XDG_CONFIG_HOME=str(config), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy",
                TEST_SPEED=str(speed), TEST_WALL=str(int(wall)), TEST_OFFSET=str(offset),
-               TEST_PAYLOAD=str(int(payload)), TEST_COUNT=str(count), TEST_SHOTS=str(shots), TEST_NEAR=str(int(near)),
+               TEST_SCENE=scene, TEST_PAYLOAD=str(int(payload)), TEST_COUNT=str(count), TEST_SHOTS=str(shots), TEST_NEAR=str(int(near)),
                TEST_SKIP=str(int(skip)), TEST_BURST=str(int(burst)), TEST_LETHAL=str(int(lethal)))
     env.update(TEST_TRAIL=trail, TEST_STEREO=str(int(stereo)), TEST_HIT_FRAME=str(hit_frame),
                TEST_SOUND_22=str(sounds[0] if sounds else -1), TEST_SOUND_13=str(sounds[1] if sounds else -1))
@@ -114,35 +115,150 @@ def special_rule(limit):
     return "" if limit is None else f"    shotgunSpecialPellets: {limit}\n"
 
 
-def check_terrain(stock, patched):
-    def fire(exe, limit=None, staggered=False, power=60, explosive=False, **playback):
-        # The wall lies five tiles down a straight lane. The third path in
-        # the wider spread reaches the wall strictly after the first group.
-        count, accuracy, spread = (9, 155, 20) if staggered else (7, 500, 0)
-        effect = "    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n" if explosive else ""
-        ruleset = (effect + f"    power: {power}\n    damageAlter:\n      RandomType: 3\n"
-                   f"    shotgunSpread: {spread}\n" + special_rule(limit)
-                   + f"  - type: STR_RIFLE\n    accuracySnap: {accuracy}\n")
-        return run(exe, count=count, shots=1, wall=True, extra=ruleset, **playback)
+def fire_at_wall(exe, limit=None, staggered=False, power=60, explosive=False, follow=None,
+                 piercing="", **playback):
+    # The wall lies five tiles down a straight lane. The third path in
+    # the wider spread reaches the wall strictly after the first group.
+    count, accuracy, spread = (9, 155, 20) if staggered else (7, 500, 0)
+    effect = "    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n" if explosive else ""
+    if follow is not None:
+        effect += f"    shotgunFollowThrough: {str(follow).lower()}\n"
+    ruleset = (effect + piercing + f"    power: {power}\n    damageAlter:\n      RandomType: 3\n"
+               f"    shotgunSpread: {spread}\n" + special_rule(limit)
+               + f"  - type: STR_RIFLE\n    accuracySnap: {accuracy}\n")
+    return run(exe, count=count, shots=1, wall=True, extra=ruleset, **playback)
 
-    before = fire(stock)[0]
+
+def check_terrain(stock, patched):
+    before = fire_at_wall(stock)[0]
     if not before.broken or not before.hits:
         raise RuntimeError(f"Stock wall fixture did not reproduce tunnelling: {before}")
-    for staggered, limit, power, broken, hits in [
-        (False, None, 60, 1, 0),  # simultaneous contacts cannot open a path for each other
-        (True, None, 2, 0, 0),    # solid wall
-        (True, 0, 60, 1, 0),      # every endpoint locked
-        (True, 2, 60, 1, 0),      # third pellet ordinary
-        (True, 3, 60, 1, 1),      # third pellet special
-        (True, None, 60, 1, 1),   # omitted means all
+    for staggered, limit, follow, power, broken, hits in [
+        (False, None, True, 60, 1, 0),   # simultaneous contacts stay blocked
+        (True, None, True, 2, 0, 0),     # wall remains solid
+        (True, None, None, 60, 1, 0),    # fixed stops by default
+        (True, 3, False, 60, 1, 0),      # explicitly disabled
+        (True, 0, True, 60, 1, 0),       # ordinary pellets never pass
+        (True, 2, True, 60, 1, 0),       # third pellet ordinary
+        (True, 3, True, 60, 1, 1),       # third pellet special
+        (True, None, True, 60, 1, 1),    # omitted count means all
     ]:
-        case = dict(limit=limit, staggered=staggered, power=power)
+        case = dict(limit=limit, staggered=staggered, power=power, follow=follow)
         for explosive in (False, True):
-            played = fire(patched, speed=2, explosive=explosive, **case)
-            compare(played, fire(patched, skip=True, explosive=explosive, **case))
+            played = fire_at_wall(patched, speed=2, explosive=explosive, **case)
+            compare(played, fire_at_wall(patched, skip=True, explosive=explosive, **case))
             if (played[0].broken, played[0].hits) != (broken, hits):
                 raise RuntimeError(f"Wrong wall result for {case}, explosive={explosive}: {played[0]}")
     print(f"Wall passed, simultaneous rear hits {before.hits} stock, 0 patched. Later special hit passed")
+
+
+def check_combined_wall(both):
+    # The first pellet can breach this wall. The third arrives later.
+    # A beam with just one point left can break the wall but cannot cross it.
+    for kind, cap, special, follow, hits in [
+        (2, 1,   2, True,  0),  # third is ordinary
+        (2, 1,   3, False, 0),  # no crossing and no borrowing the opening
+        (2, 1,   3, True,  1),  # only the third uses the opening
+        (1, 125, 3, False, 1),  # only the first pays to cross
+        (1, 125, 3, True,  2),  # both mechanisms in the same shell
+    ]:
+        ruleset = f"    pierceType: {kind}\n    piercePowerCap: {cap}\n"
+        case = dict(limit=special, staggered=True, follow=follow, piercing=ruleset)
+        played = fire_at_wall(both, speed=2, **case)
+        compare(played, fire_at_wall(both, skip=True, **case))
+        if (played[0].broken, played[0].hits) != (1, hits):
+            raise RuntimeError(f"Wrong combined wall result for {case}: {played[0]}")
+    print("Independent piercing and follow-through in the same shell passed")
+
+
+def check_blast_targets(patched):
+    # Deterministic damage in a clear lane. At 55 power the Reaper takes
+    # 53 on the first blast, then 55 at ground zero after armour damage.
+    # A hit per occupied tile would inflict 910 instead of 505 in the last case.
+    for scene, count, special, power, radius, damage, splash, xp in [
+        ("stairs", 3, 3, 55, 2, 164, 0, 2),  # a Sectoid in two vertical tiles
+        ("pair", 3, 3, 18, 2, 53, 23, 3),    # two hostiles plus the extras' shared XP
+        ("large", 3, 0, 55, 2, 127, 0, 2),   # direct damage control
+        ("large", 3, 1, 55, 2, 135, 0, 2),
+        ("large", 3, 3, 55, 2, 163, 0, 2),
+        ("large", 10, 3, 55, 2, 505, 0, 2),
+        # Radius 4 reaches the Reaper's far corner first. Its near side must
+        # still set the damage, exactly as it does at radius 3.
+        ("flank", 2, 1, 55, 2, 108, 0, 2),
+        ("flank", 2, 1, 55, 3, 108, 11, 3),
+        ("flank", 2, 1, 55, 4, 108, 11, 3),
+    ]:
+        extra = (f"    power: {power}\n    damageAlter:\n      RandomType: 3\n      ToTile: 0\n"
+                 f"    damageType: 3\n    blastRadius: {radius}\n    hitAnimation: 0\n"
+                 + special_rule(special)
+                 + "    shotgunSpread: 0\n  - type: STR_RIFLE\n    accuracySnap: 500\n")
+        case = dict(scene=scene, shots=1, near=True, count=count, extra=extra)
+        played = run(patched, speed=2, **case)
+        compare(played, run(patched, skip=True, **case))
+        hit = played[0]
+        if (hit.hits, hit.damage, hit.splash, hit.xp) != (count, damage, splash, xp):
+            raise RuntimeError(f"Unexpected exposure for {scene}, radius {radius}, {special} special: {hit}")
+    print("Reaper, strongest exposure, raised floor, two enemies and XP passed")
+
+
+def check_chain(patched):
+    extra = ("    power: 60\n    damageAlter:\n      RandomType: 3\n"
+             "    shotgunSpread: 0\n  - type: STR_RIFLE\n    accuracySnap: 500\n")
+    case = dict(scene="chain", shots=1, extra=extra)
+    played = run(patched, speed=2, **case)
+    compare(played, run(patched, skip=True, **case))
+    # Target is behind both panels. Only the terrain blast should reach it.
+    if not played[0].broken or played[0].hits or played[0].damage <= 0:
+        raise RuntimeError(f"Unexpected terrain chain: {played[0]}")
+    print("Secondary terrain blast and queue cleanup passed")
+
+
+def check_normal_pellets(patched):
+    # Flat HE damage makes loss of the ammo's damageAlter immediately visible.
+    def fire(special=2, normal_type=None, power=None, *, ammo="", weapon="",
+             count=5, he=18, scene="", skip=False):
+        ruleset = (f"    power: {he}\n    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n"
+                   "    damageAlter:\n      RandomType: 3\n      ToTile: 0\n    shotgunSpread: 0\n"
+                   + special_rule(special) + ammo)
+        if normal_type is not None:
+            ruleset += f"    shotgunNormalDamageType: {normal_type}\n"
+        if power is not None:
+            ruleset += f"    shotgunNormalPower: {power}\n"
+        ruleset += "  - type: STR_RIFLE\n    accuracySnap: 500\n" + weapon
+        return run(patched, count=count, shots=1, near=True, extra=ruleset,
+                   scene=scene, payload=not scene, skip=skip)[0]
+
+    inherited = fire()
+    parent = "    refNode:\n      shotgunNormalPower: 1\n      shotgunNormalDamageType: 6\n"
+    if inherited != fire(power=18) or inherited != fire(2, -1, -1, ammo=parent):
+        raise RuntimeError("Ordinary pellet inheritance or refNode reset failed")
+    if fire(5) != fire(5, 6, 0) or fire(2, 6) != fire(2, 6, 18):
+        raise RuntimeError("Special pellets changed or type-only override lost base power")
+    # Keep the blast and bystander damage fixed while varying only the direct hits.
+    for normal_type, power, damage, stun in [
+        (None, None, 87, 14), (None, 4, 44, 5), (None, 0, 35, 5),
+        (6, None, 35, 59), (6, 4, 35, 13), (1, 15, 71, 8),
+    ]:
+        shot = fire(2, normal_type, power)
+        compare([shot], [fire(2, normal_type, power, skip=True)])
+        if (shot.damage, shot.stun, shot.blasts, shot.splash, shot.xp) != (damage, stun, 2, 13, 2):
+            raise RuntimeError(f"Wrong mixed pellet damage for {normal_type}, {power}: {shot}")
+    for count in (1, 5):
+        stun = fire(0, 6, count=count)
+        if stun.damage or not stun.stun or stun.splash or stun.blasts:
+            raise RuntimeError(f"Ordinary stun pellet affected the wrong target: {stun}")
+    weapon = "    power: 25\n    ignoreAmmoPower: true\n"
+    if fire(weapon=weapon) != fire(power=1, weapon=weapon):
+        raise RuntimeError("Ammo overrode a weapon's ignoreAmmoPower")
+    if fire(0, power=4, ammo="    damageBonus:\n      flatOne: 5\n") != fire(0, power=9):
+        raise RuntimeError("Ordinary power bypassed damageBonus")
+    if fire(0, power=9, ammo="    powerRangeReduction: 10\n").damage:
+        raise RuntimeError("Ordinary power bypassed range falloff")
+    # The same shell can give the victim either an AP or an HE death.
+    for scene, he, ap in [("apKill", 8, 150), ("heKill", 75, 1)]:
+        case = dict(scene=scene, special=1, normal_type=1, power=ap, he=he)
+        compare([fire(**case)], [fire(**case, skip=True)])
+    print("Ordinary pellet types, power, inheritance, modifiers and killing hits passed")
 
 
 def check_payloads(stock, patched):
@@ -187,6 +303,117 @@ def check_payloads(stock, patched):
     print("Mixed blasts, splash, unit and item spawning, spawn immunity and off-map roles passed")
 
 
+def check_piercing(stock, shotgun, piercing, both):
+    """Use real projectile states, seeded rules and a clear lane in a UFO battle."""
+    def fire(exe, scene="plates", kind=1, cap=0, power=40, count=0, ammo="", weapon="",
+             special=None, payload=False, **extra):
+        # Fixed rolls and two 10-armour plates make the remaining power observable.
+        ruleset = (f"    power: {power}\n    pierceType: {kind}\n    piercePowerCap: {cap}\n"
+                   "    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n"
+                   "    shotgunSpread: 0\n" + special_rule(special) + ammo +
+                   "  - type: STR_RIFLE\n    accuracySnap: 500\n    accuracyAuto: 500\n" + weapon)
+        wall = scene in ("plates", "guided", "solid", "lob")
+        case = dict(count=count, shots=1, scene=scene, near=not wall, wall=wall, payload=payload,
+                    extra=ruleset, **extra)
+        played = run(exe, speed=2, **case)
+        skipped = run(exe, skip=True, **case)
+        compare(played, skipped)
+        if scene == "plates" and kind == 1 and not count and exe != stock:
+            if run(exe, skip=2, **case) != skipped:
+                raise RuntimeError("One skip click did not cover the whole projectile")
+        return played[0]
+
+    def expect(result, **fields):
+        if any(getattr(result, name) != expected for name, expected in fields.items()):
+            raise RuntimeError(f"Expected {fields}, got {result}")
+
+    # An unconfigured build must retain stock behaviour, including the RNG stream.
+    for count in (0, 1, 7):
+        args = dict(shots=8, count=count)
+        for before, after in ((stock, piercing), (shotgun, both)):
+            if run(before, **args) != run(after, **args):
+                raise RuntimeError(f"Piercing changed an unconfigured {count}-pellet weapon")
+
+    for exe in (piercing, both):
+        for scene in ("plates", "guided"):
+            control = fire(stock, scene)
+            expect(control, broken=1, hits=0)
+            for mode, loss in ((0, 0), (1, 19), (2, 39), (99, 0)):
+                result = fire(exe, scene, kind=mode)
+                expect(result, broken=1, damage=loss, hits=int(loss > 0), tu=control.tu)
+            expect(fire(exe, scene, cap=15), hits=0)
+        expect(fire(exe, "solid", power=500), broken=0, hits=0)
+        expect(fire(exe, power=1, weapon="    power: 40\n    ignoreAmmoPower: true\n"), damage=19)
+
+        # A living 100-HP unit can be crossed once. 'splash' records the rear
+        # unit's HP loss in these lanes, even when both hits are direct.
+        for scene, front, rear in (("line", 39, 23), ("rear", 39, 23), ("armour", 0, 0),
+                                   ("wideLine", 26, 10), ("ally", 39, 23)):
+            expect(fire(exe, scene, cap=125), hits=1, damage=front, splash=rear, xp=1)
+        expect(fire(exe, "line", kind=2, cap=125), damage=39, splash=39)
+        expect(fire(exe, "line", cap=101), splash=0)
+        arc = "    arcingShot: true\n"
+        short = fire(exe, "arc", weapon=arc)
+        long = fire(exe, "arc", weapon=arc, cap=125)
+        expect(long, hits=1, damage=short.damage, xp=1)
+        if long.frames <= short.frames:
+            raise RuntimeError("The arc did not continue past the first unit")
+
+        spawn = "    spawnItem: STR_SMOKE_GRENADE\n    spawnItemChance: 100\n"
+        expect(fire(exe, cap=1000, ammo=spawn, lethal=True), killed=1, items=0)
+        he = ("    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n"
+              "    spawnUnit: STR_SECTOID_SOLDIER\n    spawnUnitChance: 100\n" + spawn)
+        blast = fire(exe, cap=125, power=35, ammo=he, payload=True)
+        expect(blast, broken=1, damage=34, units=1, items=1, xp=1)
+        if not blast.splash or not blast.blasts:
+            raise RuntimeError(f"Missing terminal explosion: {blast}")
+        expect(fire(exe, cap=125, power=35, ammo=he + "    pierceAOEDamageType: 6\n",
+                    payload=True), hits=0, damage=0)
+        # The AP entry killed the alien. A later HE blast must not replace its collapse.
+        entry = "    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n"
+        expect(fire(exe, "apKill", power=125, cap=500, ammo=entry), killed=1)
+    print("Piercing defaults, plates, guidance, armour sides, ally, Reaper, arc, exit and blast passed")
+
+    # Only the unmodified aimed direct hit uses OXCE's zero-distance damage call.
+    # An exhausted penetrator must not deliver the terminal item either.
+    falloff = "    powerRangeReduction: 10\n" + spawn
+    for exe in (shotgun, both):
+        expect(fire(exe, "line", kind=0, power=12, count=3, special=0, ammo=falloff), damage=0, items=0)
+        expect(fire(exe, "line", kind=0, power=12, count=3, special=1, ammo=falloff), damage=11, items=1)
+        expect(fire(exe, "arc", kind=0, count=2, power=18, weapon=arc), hits=2, damage=35)
+    # Ctrl-aim over an indestructible wall. A straight pellet cannot hit.
+    # Both curved pellets must register the unit, even if only one can pierce.
+    for exe, kind, special in ((shotgun, 0, 0), (both, 1, 1)):
+        lob = dict(kind=kind, special=special, cap=125, count=2, power=18)
+        expect(fire(exe, "lob", **lob), broken=0, hits=0, damage=0)
+        expect(fire(exe, "lob", weapon=arc, **lob), broken=0, hits=2, damage=34)
+    expect(fire(piercing, "line", cap=125, power=12, ammo=falloff), damage=0, items=0)
+    expect(fire(both, "line", cap=125, power=12, count=3, special=1, ammo=falloff), damage=0, items=0)
+    expect(fire(both, "apKill", power=125, cap=500, count=1, ammo=entry), killed=1)
+    print("One-click skip, lethal entry type, range falloff and non-piercing arcs passed")
+
+    # Shotgun alone ignores piercing. Each additional special pellet in the
+    # combined build must reach the rear target on its own budget.
+    expect(fire(shotgun, "line", count=3, cap=125, power=18), splash=0)
+    for n, rear in ((0, 0), (1, 17), (2, 35), (3, 52), (None, 52)):
+        expect(fire(both, "line", count=3, special=n, cap=125, power=18),
+               hits=3, damage=53, splash=rear, xp=2)
+    expect(fire(both, count=1, special=0), hits=0)
+    expect(fire(both, count=1, special=1), hits=1, damage=19, xp=1)
+    expect(fire(both, count=3, special=1, burst=True), hits=7, xp=5)
+    # A penetrator crosses the first wall before the waypoint. The final
+    # spread starts there, with the carrier's remaining power and one TU cost.
+    expect(fire(both, "guided", count=3, special=1), hits=1, damage=19, tu=50, xp=1)
+    expect(fire(both, "guided", count=3, special=1, cap=15), hits=0, tu=50)
+    expect(fire(both, "guided", count=3, special=1, ammo="    shotgunFollowThrough: true\n"),
+           hits=1, damage=19, tu=50)
+    expect(fire(both, count=3, special=1, cap=125, power=35, ammo=he, payload=True),
+           hits=1, damage=34, units=1, items=1, blasts=1)
+    expect(fire(both, count=3, special=1, cap=1000, ammo=spawn, lethal=True), killed=1, items=0)
+    expect(fire(both, "arc", count=2, cap=125, power=18, weapon=arc), hits=2, damage=35)
+    print("Independent pellet budgets, ordinary stops, three-shell burst, arc and single payload passed")
+
+
 def check(stock, patched):
     # The first New Battle generates and saves the squad. Replay this same squad in both builds.
     run(stock, count=0, shots=1)
@@ -217,13 +444,16 @@ def check(stock, patched):
     check_effects(patched)
     check_timing(patched)
     check_terrain(stock, patched)
+    check_blast_targets(patched)
+    check_chain(patched)
+    check_normal_pellets(patched)
     check_payloads(stock, patched)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit("Usage: check.py STOCK_TEST PATCHED_TEST UFO_DIRECTORY")
-    stock, patched, ufo = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
+    if len(sys.argv) not in (4, 6):
+        sys.exit("Usage: check.py STOCK_TEST SHOTGUN_TEST UFO_DIRECTORY [PIERCING_TEST BOTH_TEST]")
+    stock, patched, ufo, *optional = [Path(p).resolve(strict=True) for p in sys.argv[1:]]
     with tempfile.TemporaryDirectory() as tmp:
         profile = Path(tmp)
         config = profile / "config"
@@ -235,3 +465,8 @@ if __name__ == "__main__":
         (config / "options.cfg").write_text(
             "mods:\n  - active: true\n    id: xcom1\n  - active: true\n    id: ShotgunTest\n")
         check(stock, patched)
+        if optional:
+            piercing, both = optional
+            check(stock, both)
+            check_piercing(stock, patched, piercing, both)
+            check_combined_wall(both)
