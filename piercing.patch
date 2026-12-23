@@ -250,10 +250,18 @@ index 0fdf2ca..76e8d49 100644
  	Collections::Range<const Particle*> getVaporParticle(const Tile* tile, int topLayer) const;
  	/// Gets explosion set.
 diff --git a/src/Battlescape/Projectile.cpp b/src/Battlescape/Projectile.cpp
-index 7f7697c..0a1cd7e 100644
+index 7f7697c..f9b90af 100644
 --- a/src/Battlescape/Projectile.cpp
 +++ b/src/Battlescape/Projectile.cpp
-@@ -54,6 +54,9 @@ Projectile::Projectile(Mod *mod, SavedBattleGame *save, BattleAction action, Pos
+@@ -17,6 +17,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include "Projectile.h"
++#include <climits>
+ #include "TileEngine.h"
+ #include "Map.h"
+ #include "Camera.h"
+@@ -54,6 +55,9 @@ Projectile::Projectile(Mod *mod, SavedBattleGame *save, BattleAction action, Pos
  		if (_action.type != BA_THROW)
  		{
  			assert(_ammo && "missing ammo for Projectile");
@@ -263,7 +271,7 @@ index 7f7697c..0a1cd7e 100644
  
  			// try to get all the required info from the ammo
  			_bulletSprite = _ammo->getRules()->getBulletSprite();
-@@ -201,7 +204,9 @@ int Projectile::calculateTrajectory(double accuracy, const Position& originVoxel
+@@ -201,7 +205,9 @@ int Projectile::calculateTrajectory(double accuracy, const Position& originVoxel
  	applyAccuracy(originVoxel, &_targetVoxel, accuracy, false, extendLine);
  
  	// finally do a line calculation and store this trajectory.
@@ -274,7 +282,7 @@ index 7f7697c..0a1cd7e 100644
  }
  
  /**
-@@ -304,8 +309,14 @@ int Projectile::calculateThrow(double accuracy)
+@@ -304,8 +310,14 @@ int Projectile::calculateThrow(double accuracy)
  		}
  
  
@@ -291,12 +299,14 @@ index 7f7697c..0a1cd7e 100644
  		Position endPoint = getPositionFromEnd(_trajectory, ItemDropVoxelOffset).toTile();
  		Tile *endTile = _save->getTile(endPoint);
  		// check if the item would land on a tile with a blocking object
-@@ -493,21 +504,34 @@ bool Projectile::move()
+@@ -493,21 +505,44 @@ bool Projectile::move()
  		}
  	}
  
 -	for (int i = 0; i < _speed; ++i)
-+	_stepsLeft = _speed;
++	// The same flight can span several contacts and guided waypoints.
++	// Skip playback, keeping every collision check in travel order.
++	_stepsLeft = piercing && piercing->skipping() ? INT_MAX : _speed;
 +	return moveRemaining();
 +}
 +
@@ -323,16 +333,26 @@ index 7f7697c..0a1cd7e 100644
 -
  		_distance += TileEngine::trajectoryStepSize(_trajectory, _position);
  
- 		if (_vaporColor != -1 && _ammo && _action.type != BA_THROW)
+-		if (_vaporColor != -1 && _ammo && _action.type != BA_THROW)
++		if (_vaporColor != -1 && _ammo && _action.type != BA_THROW && _vaporDensity >= 0)
  		{
- 			addVaporCloud();
+-			addVaporCloud();
++			if (piercing)
++			{
++				// Trail length must never change a later penetration or damage roll.
++				RNG::RandomState rng(RNG::seedless(1, 0x7ffffffe));
++				if (rng.percent(_vaporProbability))
++					emitVapor(rng);
++			}
++			else
++				addVaporCloud();
  		}
 +		if (piercing && _position + 1 == _trajectory.size())
 +			return false;
  	}
  	return true;
  }
-@@ -580,6 +604,8 @@ BattleItem *Projectile::getItem() const
+@@ -580,6 +615,8 @@ BattleItem *Projectile::getItem() const
   */
  void Projectile::skipTrajectory()
  {
@@ -341,20 +361,33 @@ index 7f7697c..0a1cd7e 100644
  	while (move());
  }
  
+@@ -634,6 +671,11 @@ void Projectile::addVaporCloud()
+ 		return;
+ 	}
+ 
++	emitVapor(rng);
++}
++
++void Projectile::emitVapor(RNG::RandomState &rng)
++{
+ 	Position subvoxelForwardDirection;
+ 	Position subvoxelRightDirection;
+ 	Position subvoxelUpDirection;
 diff --git a/src/Battlescape/Projectile.h b/src/Battlescape/Projectile.h
-index a263ca2..b8ef3be 100644
+index a263ca2..07bbcf6 100644
 --- a/src/Battlescape/Projectile.h
 +++ b/src/Battlescape/Projectile.h
-@@ -20,6 +20,8 @@
+@@ -20,6 +20,9 @@
  #include <vector>
  #include "Position.h"
  #include "BattlescapeGame.h"
 +#include "ProjectilePenetration.h"
++#include "../Engine/RNG.h"
 +#include <memory>
  
  namespace OpenXcom
  {
-@@ -40,12 +42,18 @@ public:
+@@ -40,12 +43,19 @@ public:
  	/// Offset of voxel path where item should be drop.
  	static const int ItemDropVoxelOffset = -2;
  
@@ -370,6 +403,7 @@ index a263ca2..b8ef3be 100644
  
  private:
 +	int _stepsLeft = 0;
++	void emitVapor(RNG::RandomState &rng);
  	Mod *_mod;
  	SavedBattleGame *_save;
  	BattleAction _action;
@@ -535,10 +569,10 @@ index 067c7b3..f546d11 100644
  	Position _origin, _targetVoxel, _originVoxel;
 diff --git a/src/Battlescape/ProjectilePenetration.cpp b/src/Battlescape/ProjectilePenetration.cpp
 new file mode 100644
-index 0000000..d373e90
+index 0000000..e689582
 --- /dev/null
 +++ b/src/Battlescape/ProjectilePenetration.cpp
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,226 @@
 +// OXCEjuice, GPL-3.0-or-later. Inspired by pWWWa's projectile piercing.
 +#include "ProjectilePenetration.h"
 +#include "Projectile.h"
@@ -586,7 +620,7 @@ index 0000000..d373e90
 +	auto blocked = [&](Position point)
 +	{
 +		auto part = p._save->getTileEngine()->voxelCheck(point, p._action.actor, false, false, nullptr, this);
-+		if (part == V_EMPTY || (part == V_UNIT && crossed(p._save->getTile(point.toTile())->getOverlappingUnit(p._save))))
++		if (part == V_EMPTY)
 +			return false;
 +		_intercept = part;
 +		return true;
@@ -660,8 +694,6 @@ index 0000000..d373e90
 +			p._distance = p._distanceMax;
 +	}
 +	impact = next;
-+	if (_skipFlight)
-+		p.skipTrajectory();
 +	return true;
 +}
 +
@@ -769,10 +801,10 @@ index 0000000..d373e90
 +}
 diff --git a/src/Battlescape/ProjectilePenetration.h b/src/Battlescape/ProjectilePenetration.h
 new file mode 100644
-index 0000000..4f25088
+index 0000000..2505280
 --- /dev/null
 +++ b/src/Battlescape/ProjectilePenetration.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,66 @@
 +#pragma once
 +// OXCEjuice, GPL-3.0-or-later. Piercing concept and original rules by pWWWa.
 +#include <vector>
@@ -814,6 +846,7 @@ index 0000000..4f25088
 +public:
 +	/// Skipping affects presentation only. Every new leg still resolves its contact.
 +	void skipFlight() { _skipFlight = true; }
++	bool skipping() const { return _skipFlight; }
 +	Position exitPoint() const { return _exit; }
 +	bool started() const { return _contacts != 0; }
 +	/// For single rounds the flight cursor also drives collision checks.
@@ -839,7 +872,7 @@ index 0000000..4f25088
 +};
 +}
 diff --git a/src/Battlescape/TileEngine.cpp b/src/Battlescape/TileEngine.cpp
-index 6e68469..505697c 100644
+index 6e68469..d87209d 100644
 --- a/src/Battlescape/TileEngine.cpp
 +++ b/src/Battlescape/TileEngine.cpp
 @@ -41,6 +41,7 @@
@@ -850,7 +883,7 @@ index 6e68469..505697c 100644
  #include "MeleeAttackBState.h"
  #include "../fmath.h"
  
-@@ -4357,54 +4358,53 @@ int TileEngine::calculateLineTile(Position origin, Position target, std::vector<
+@@ -4357,54 +4358,50 @@ int TileEngine::calculateLineTile(Position origin, Position target, std::vector<
   * @param excludeAllBut [Optional] The only unit to be considered for ray hits.
   * @return the objectnumber(0-3) or unit(4) or out of map (5) or -1(hit nothing).
   */
@@ -937,15 +970,12 @@ index 6e68469..505697c 100644
 +			if (pass->alreadyPassed(trajectory->size()))
 +				return V_EMPTY;
 +		}
-+		auto part = voxelCheck(point, excludeUnit, excludeAllUnits, onlyVisible, excludeAllBut, pass);
-+		if (part == V_UNIT && pass->crossed(_save->getTile(point.toTile())->getOverlappingUnit(_save)))
-+			return V_EMPTY;
-+		return part;
++		return voxelCheck(point, excludeUnit, excludeAllUnits, onlyVisible, excludeAllBut, pass);
 +	});
  }
  
  /**
-@@ -4418,7 +4418,7 @@ VoxelType TileEngine::calculateLineVoxel(Position origin, Position target, bool
+@@ -4418,7 +4415,7 @@ VoxelType TileEngine::calculateLineVoxel(Position origin, Position target, bool
   * @param delta Is the deviation of the angles it should take into account, 0,0,0 is perfection.
   * @return The objectnumber(0-3) or unit(4) or out of map (5) or -1(hit nothing).
   */
@@ -954,7 +984,7 @@ index 6e68469..505697c 100644
  {
  	if (target == origin) return V_EMPTY;//just in case
  
-@@ -4443,12 +4443,12 @@ int TileEngine::calculateParabolaVoxel(Position origin, Position target, bool st
+@@ -4443,12 +4440,12 @@ int TileEngine::calculateParabolaVoxel(Position origin, Position target, bool st
  				//remove end point of previous trajectory part, because next one will add this point again
  				trajectory->pop_back();
  			}
@@ -969,7 +999,7 @@ index 6e68469..505697c 100644
  				}
  				return true;
  			}
-@@ -4526,7 +4526,8 @@ bool TileEngine::isVoxelVisible(Position voxel)
+@@ -4526,7 +4523,8 @@ bool TileEngine::isVoxelVisible(Position voxel)
   * @param excludeAllBut If set, the only unit to be considered for ray hits.
   * @return The objectnumber(0-3) or unit(4) or out of map (5) or -1 (hit nothing).
   */
@@ -979,7 +1009,7 @@ index 6e68469..505697c 100644
  {
  	if (voxel.x < 0 || voxel.y < 0 || voxel.z < 0) //preliminary out of map
  	{
-@@ -4565,23 +4566,22 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+@@ -4565,30 +4563,31 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
  		}
  	}
  
@@ -1016,7 +1046,17 @@ index 6e68469..505697c 100644
  	}
  
  	if (!excludeAllUnits)
-@@ -4607,8 +4607,6 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+ 	{
+ 		BattleUnit *unit = tile->getOverlappingUnit(_save);
+ 
+-		if (unit != 0 && !unit->isOut() && unit != excludeUnit && (!excludeAllBut || unit == excludeAllBut) && (!onlyVisible || unit->getVisible() ) )
++		// All traces, including live rechecks, ignore a paid body as a whole.
++		if (unit && !unit->isOut() && unit != excludeUnit && (!excludeAllBut || unit == excludeAllBut)
++			&& (!onlyVisible || unit->getVisible()) && !(pass && pass->crossed(unit)))
+ 		{
+ 			Position tilepos;
+ 			Position unitpos = unit->getPosition();
+@@ -4607,8 +4606,6 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
  			int tz = unitpos.z*24 + unit->getFloatHeight() - terrainHeight; //bottom most voxel, terrain heights are negative, so we subtract.
  			if ((voxel.z > tz) && (voxel.z <= tz + unit->getHeight()) )
  			{
@@ -1025,7 +1065,7 @@ index 6e68469..505697c 100644
  				int part = 0;
  				if (unit->isBigUnit())
  				{
-@@ -4616,8 +4614,8 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+@@ -4616,8 +4613,8 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
  					const static int parts[] = {1,0,3,2}; // Change order 0,1,2,3 -> 1,0,3,2  (read commit description)
  					part = parts[tilepos.x - unitpos.x + (tilepos.y - unitpos.y)*2];
  				}
@@ -1227,7 +1267,7 @@ index ecc040f..7014ccf 100644
  	UnitSide getFatalShotSide() const;
  	/// Get information on the unit's fatal shot's body part.
 diff --git a/src/Savegame/SavedBattleGame.cpp b/src/Savegame/SavedBattleGame.cpp
-index 240b22a..2b58129 100644
+index 240b22a..03af9e2 100644
 --- a/src/Savegame/SavedBattleGame.cpp
 +++ b/src/Savegame/SavedBattleGame.cpp
 @@ -140,6 +140,7 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
@@ -1238,7 +1278,31 @@ index 240b22a..2b58129 100644
  	reader.tryRead("missionType", _missionType);
  	reader.tryRead("strTarget", _strTarget);
  	reader.tryRead("strCraftOrBase", _strCraftOrBase);
-@@ -581,6 +582,8 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
+@@ -471,6 +472,23 @@ void SavedBattleGame::loadMapResources(Mod *mod)
+ 		}
+ 	}
+ 
++	// Only now are the wall faces bound. Replay valid marks through the
++	// same deduplication and per-face limit as a live shot.
++	decltype(_wallMarks) savedMarks;
++	savedMarks.swap(_wallMarks);
++	for (const auto &[key, marks] : savedMarks)
++	{
++		const auto face = static_cast<TilePart>(key % O_MAX);
++		if ((face != O_WESTWALL && face != O_NORTHWALL) || key / O_MAX >= getMapSizeXYZ())
++			continue;
++		const auto &tile = _tiles[key / O_MAX];
++		if (!tile.getMapData(face))
++			continue;
++		for (const auto &[voxel, beam] : marks)
++			if (voxel.x >= 0 && voxel.y >= 0 && voxel.z >= 0 && voxel.toTile() == tile.getPosition())
++				markWall(voxel, face, beam);
++	}
++
+ 	initUtilities(mod);
+ 	// matches up tiles and units
+ 	resetUnitTiles();
+@@ -581,6 +599,8 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
  	free(tileData);
  #endif
  
@@ -1247,7 +1311,7 @@ index 240b22a..2b58129 100644
  	writer.write("nodes", _nodes,
  		[](YAML::YamlNodeWriter& w, Node* n)
  		{ n->save(w.write()); });
-@@ -621,6 +624,32 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
+@@ -621,6 +641,32 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
  	_scriptValues.save(writer, _rule->getScriptGlobal());
  }
  
@@ -1280,7 +1344,7 @@ index 240b22a..2b58129 100644
  /**
   * Initializes the array of tiles and creates a pathfinding object.
   * @param mapsize_x
-@@ -647,6 +676,7 @@ void SavedBattleGame::initMap(int mapsize_x, int mapsize_y, int mapsize_z, bool
+@@ -647,6 +693,7 @@ void SavedBattleGame::initMap(int mapsize_x, int mapsize_y, int mapsize_z, bool
  	_mapsize_y = mapsize_y;
  	_mapsize_z = mapsize_z;
  

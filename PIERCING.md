@@ -80,6 +80,8 @@ wall, including the final blast from a piercing explosive round.
 Marks stay with the wall across turns and battle saves. They appear only
 on visible, painted pixels of the face. Destroying or replacing the face
 removes its marks. Each face keeps up to 16 distinct marks, oldest out first.
+On reload, the game checks marks against the restored terrain and discards
+entries for missing faces or coordinates outside the recorded tile.
 No new graphics or changes to the binary tile format are required.
 
 ## Rules
@@ -179,6 +181,9 @@ ignores the bodies it already crossed. A skip click also skips its subsequent
 contacts while preserving damage order. Normal OXCE burst costs still apply.
 The projectile pays once, and its contacts share a single XP cap per stat.
 A guided shot carries distance and remaining budget across waypoints.
+A single skip click carries through the waypoints and the final pellet
+spread. Vapour along the flight uses a separate random stream so it cannot
+change the next damage roll.
 
 ### Two penetrating pellets, six ordinary pellets
 

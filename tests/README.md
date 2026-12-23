@@ -4,8 +4,10 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. Neither patch installs these test files.
 
-The complete run on the pinned OXCE revision used **682 game launches**
-for **3,138 firing actions**. A three-shell burst counts as one action.
+The complete run on the pinned OXCE revision used **718 game launches**
+for **3,168 firing actions**. A three-shell burst counts as one action.
+Six launches only test ruleset loading. Each build with the shotgun patch
+accepts 4,096 pellets and rejects −1 and 4,097 with the offending item ID.
 The [mod checks](#mod-checks), [timings](#performance) and [sanitizers](#sanitizers)
 are separate runs. See the [upstream review notes](../UPSTREAM.md) for
 compatibility decisions. The [Oxce3D comparison](../OXCE3D-COMPATIBILITY.md)
@@ -14,9 +16,9 @@ covers a separate set of unmodified mod weapons, playback and training.
 | Executable | Launches | Actions | Purpose |
 | --- | ---: | ---: | --- |
 | Stock OXCE | 33 | 362 | Establish controls and reproduce the original wall and map-edge cases. |
-| Shotgun only | 202 | 1,255 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
-| Piercing only | 111 | 132 | Check single rounds, intact walls, permanent marks and stock shotguns. |
-| Both patches | 336 | 1,389 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
+| Shotgun only | 210 | 1,260 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
+| Piercing only | 116 | 137 | Check single rounds, intact walls, permanent marks and stock shotguns. |
+| Both patches | 359 | 1,409 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
 
 ## Build four clean configurations
 
@@ -81,7 +83,7 @@ damage through two 10-armour barriers and a line of two targets.
 | Empty lane after two intact walls | Three piercing pellets at six voxels per tick. The visible trail must cross the far face and finish in 19 ticks, with the same result as a skipped shot. |
 | Same two walls at 6, 16 and 100 voxels per tick | Flight takes 28, 11 and 2 ticks. A fast round can cross both walls in one tick. Damage, cost and RNG state must agree at all speeds and with skipped playback. |
 | Insufficient budget or failed terrain roll | Mark only walls the projectile actually crossed. Mission objectives still take normal damage. |
-| Wall pixels after sparks expire | Check the chipped or charred rim, redraw, fog of war, save and reload, the 16-mark cap and demolition of just one face. |
+| Wall pixels after sparks expire | Check the chipped or charred rim, redraw, fog of war, save and reload, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
 | Three special pellets, then one special with two weak ordinary pellets | Three hits versus one. Follow-through cannot share a puncture. |
 | Solid wall inserted after aiming | The stock rifle still deals 39 HP. Live checks stop the configured piercing round and the three-pellet group, including arcing shots and skipped playback. |
 | Wall behind the projectile, then walls on both sides | A rear wall alone leaves the original hits intact. It cannot mask a new obstacle ahead. |
@@ -89,6 +91,8 @@ damage through two 10-armour barriers and a line of two targets.
 | Two visible crossings, then the same shot with hidden tiles | Read map pixels at entry and exit. Count one extra stereo sample only on visible crossings. Compare HP, TU, XP, spawns and RNG across visible, hidden and mono runs. |
 | Piercing shell with three pellets | Confirm that zero volume silences the cue and that sound limits of 0, 1 and 2 allow exactly that many early samples in addition to the final impact. |
 | Two panels, then the same layout with a waypoint between them | Resetting the budget or spending ammo twice |
+| Guided flight with one skip click before a waypoint | Check that the last leg skips too. Compare the frame count with repeated clicks, including one piercing pellet and a three-pellet spread. |
+| Guided flight with and without a visible vapour trail | The carrier must leave the final shot's aim, hits, damage, XP and combat RNG unchanged. |
 | Armour 255 and a kinetic round with too little budget | Continuing through solid terrain |
 | Strong front and weak rear of one armour, then a 2×2 Reaper | Charging for the wrong side or hitting one body repeatedly |
 | Allied rear target | Accidentally granting immunity to friendly fire |
@@ -321,23 +325,53 @@ Batching those updates could change what the next hit observes.
 For very large spreads, limit `shotgunSpecialPellets` if only a few
 pellets need an explosive payload.
 
+### Guided flight and robustness fixes
+
+The guided three-pellet fixture used to take 42 frames even with a skip
+click on the carrier. It now takes 3 frames with one click and 42 without.
+In a separate guided shot, enabling vapour changed 44 damage and 1 XP to
+48 damage and 2 XP. Both trail settings now give 44 damage and 1 XP and
+leave the same combat RNG state.
+
+For the combined build, we alternated revision `2f23342` and the corrected
+build in old, new, new, old order. The table gives the mean of two
+20-shot medians in milliseconds per action at normal playback speed.
+All six differences were within 2.1% on this Mac.
+
+| Scene | Pellets | Before | After |
+| --- | ---: | ---: | ---: |
+| Direct | 7 | 1.795 | 1.758 |
+| Direct | 100 | 22.525 | 22.147 |
+| Two retained walls | 7 | 0.502 | 0.508 |
+| Two retained walls | 100 | 3.619 | 3.631 |
+| HE | 7 | 7.546 | 7.615 |
+| HE | 100 | 104.411 | 104.604 |
+
 ## Sanitizers
 
-The combined executable ran 203 additional launches with AddressSanitizer
-and UndefinedBehaviorSanitizer. These covered the piercing suite, shared
-openings, terrain chains, large targets, casualties and scripted training.
-AddressSanitizer reported no memory-access errors. Leak detection was disabled.
+Stock OXCE calls `_battleState->getGame()` in `SavedBattleGame::getGeoscapeSave`
+while New Battle is generating a squad. The battle state can still be null
+at that point. The [optional startup fix](../fixes/new-battle.patch) makes
+the getter static so it can read the existing shared game pointer safely.
+Neither gameplay patch requires it.
 
-UndefinedBehaviorSanitizer found a null member call while New Battle
-generates the squad. Unpatched OXCE reproduces it before shooting.
-`SavedBattleGame.cpp` line 3032 (3062 with piercing applied) calls
-`getGame()` before a battle state is attached. Both patches leave this
-startup code unchanged. Run UBSan in recover mode to reach the projectile
-tests, and check its diagnostics separately from the exit code.
+With that fix applied, the combined executable passed 223 additional
+launches under AddressSanitizer and UndefinedBehaviorSanitizer with no
+diagnostics. These covered guidance, piercing, shared openings, terrain
+chains, large targets, casualties and scripted training. Leak detection
+was disabled.
 
-To repeat this check with Clang, configure the combined source in a
-separate build directory with `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`
-in addition to the normal build flags. Build the test entry point as above
-and pass that executable as the last argument to `check.py`. The recorded
-run used `ASAN_OPTIONS=detect_leaks=0` and `UBSAN_OPTIONS=halt_on_error=0`.
-Use the same flags on the stock control to isolate startup diagnostics.
+To run the full suite with the same checks, start a fresh combined source
+tree as above. After applying both gameplay patches and before configuring
+the build, run this from the OXCEjuice directory.
+
+~~~sh
+git -C "$src" apply --whitespace=error-all "$PWD/fixes/new-battle.patch"
+~~~
+
+Use Clang and add `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`
+to the CMake invocation. Build the test entry point as above and supply
+that executable as the last argument to `check.py`. Set
+`ASAN_OPTIONS=detect_leaks=0` and `UBSAN_OPTIONS=halt_on_error=1` for the
+test run. To reproduce the original diagnostic, build stock OXCE with
+the same flags and leave out the startup fix.

@@ -29,7 +29,7 @@ class Shot(NamedTuple):
 def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, lethal=False,
         extra="", trail="", sounds=None, stereo=False, hit_frame=26, speed=0, wall=False,
         offset=0, payload=False, scene="", drums=0, timings=None,
-        weapon="STR_RIFLE", ammo="STR_RIFLE_CLIP", master="xcom1"):
+        weapon="STR_RIFLE", ammo="STR_RIFLE_CLIP", master="xcom1", expected_error=None):
     # Both builds get identical rules, including a non-default choke for mode 1.
     clip = f"    shotgunPellets: {count}\n    shotgunBehavior: {mode}\n"
     clip += extra
@@ -46,6 +46,18 @@ def run(exe, count=7, mode=0, shots=48, near=False, skip=False, burst=False, let
                TEST_SOUND_22=str(sounds[0] if sounds else -1), TEST_SOUND_13=str(sounds[1] if sounds else -1))
     command = [exe, "-data", str(exe.parent) + "/", "-user", str(profile) + "/",
                "-config", str(config) + "/", "-master", master]
+    if expected_error:
+        # A ruleset error disables the mod. Restore it for the next fixture.
+        options = config / "options.cfg"
+        saved = options.read_bytes()
+        try:
+            result = subprocess.run(command, cwd=exe.parent, env=env, text=True, timeout=90,
+                                    capture_output=True)
+            if result.returncode != 1 or expected_error not in result.stderr:
+                raise RuntimeError(f"Expected {expected_error}, got {result.returncode}: {result.stderr}")
+        finally:
+            options.write_bytes(saved)
+        return []
     output = subprocess.check_output(command, cwd=exe.parent, env=env, text=True, timeout=90)
     rows = []
     for line in output.splitlines():
@@ -119,6 +131,34 @@ def check_timing(patched):
                    "    vaporProbabilitySurface: 100\n    bulletSpeed: 65\n")
         compare(reference, run(patched, mode=mode, extra=effects))
     print("Both spreads passed at three speeds and with fast vapour trails, including RNG state")
+
+
+def check_guidance(exe, count, pierce):
+    # A click on the carrier must skip the final leg too. Its vapour must
+    # not consume any of the random rolls used to aim or resolve that leg.
+    case = dict(scene="guided", count=count, speed=2, wall=pierce, shots=1)
+    ammo = ("    power: 40\n    shotgunSpread: 0\n"
+            "    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n")
+    if pierce:
+        ammo += "    pierceType: 1\n"
+    trail = "    vaporColorSurface: 1\n    vaporDensitySurface: 2\n    vaporProbabilitySurface: 100\n"
+    aim = "  - type: STR_RIFLE\n    accuracySnap: 500\n"
+    normal = run(exe, extra=ammo + aim, **case)
+    once = run(exe, extra=ammo + aim, skip=2, **case)
+    repeated = run(exe, extra=ammo + aim, skip=True, **case)
+    compare(normal, once)
+    if once != repeated or normal[0].frames <= once[0].frames or not normal[0].hits:
+        raise RuntimeError(f"Guided flight failed: {normal}, {once}, {repeated}")
+    if run(exe, extra=ammo + trail + aim, **case) != normal:
+        raise RuntimeError("Carrier vapour changed a guided shot")
+    compare(normal, run(exe, extra=ammo + trail + aim, skip=2, **case))
+
+
+def check_limits(patched):
+    # Exercise the loader without firing an enormous volley.
+    for count in (-1, 4097):
+        run(patched, count=count, shots=0, expected_error="Invalid shotgunPellets for STR_RIFLE_CLIP")
+    run(patched, count=4096, shots=0)
 
 
 def special_rule(limit):
@@ -461,6 +501,7 @@ def check_piercing(stock, shotgun, piercing, both):
                 raise RuntimeError(f"Piercing changed an unconfigured {count}-pellet weapon")
 
     for exe in (piercing, both):
+        check_guidance(exe, 0, True)
         for scene in ("plates", "guided"):
             control = fire(stock, scene)
             expect(control, broken=1, hits=0)
@@ -498,6 +539,9 @@ def check_piercing(stock, shotgun, piercing, both):
         # The AP entry killed the alien. A later HE blast must not replace its collapse.
         entry = "    damageType: 3\n    blastRadius: 2\n    hitAnimation: 0\n"
         expect(fire(exe, "apKill", power=125, cap=500, ammo=entry), killed=1)
+    # A single special penetrator uses the pellet scheduler too.
+    for count in (1, 3):
+        check_guidance(both, count, True)
     print("Piercing defaults, plates, guidance, armour sides, ally, Reaper, arc, exit and blast passed")
 
     # Only the unmodified aimed direct hit uses OXCE's zero-distance damage call.
@@ -575,6 +619,9 @@ def check(stock, patched):
     print("Secondary-pellet kill passed")
     check_effects(patched)
     check_timing(patched)
+    check_guidance(patched, 3, False)
+    check_limits(patched)
+    print("Guided skip, cosmetic carrier trails and pellet count limits passed")
     check_terrain(stock, patched)
     check_blast_targets(patched)
     check_chain(patched)

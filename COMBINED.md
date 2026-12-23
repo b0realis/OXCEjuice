@@ -18,7 +18,7 @@ sets a different count, **all** pellets are special and can explode or spawn.
 ## Try a mixed shell
 
 Copy [CombinedTest](test-mod/CombinedTest) into a separate UFO profile's
-`mods` directory. Linux Test 4 includes it. Enable **Combined test** alone
+`mods` directory. Linux Test 5 includes it. Enable **Combined test** alone
 and equip a rifle in New Battle. All three demos change the same clip.
 
 The [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul)

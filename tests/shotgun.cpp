@@ -682,6 +682,10 @@ int main(int argc, char **argv) try
 		for (const auto &mark : marks)
 			battle->markWall(mark.first, O_WESTWALL, mark.second);
 
+		// Stale save entries must not attach to a future wall or to the floor.
+		require(!wall->getMapData(O_NORTHWALL), "unexpected north wall");
+		battle->markWall(voxel, O_NORTHWALL, false);
+		battle->markWall(voxel, O_FLOOR, false);
 		YAML::YamlRootNodeWriter writer(1000000);
 		writer.setAsMap();
 		battle->save(writer["battleGame"]);
@@ -691,6 +695,8 @@ int main(int argc, char **argv) try
 		restored.loadMapResources(mod);
 		const auto *saved = restored.getWallMarks(pos, O_WESTWALL);
 		require(saved && *saved == marks, "marks lost in save/load");
+		require(!restored.getWallMarks(pos, O_NORTHWALL) && !restored.getWallMarks(pos, O_FLOOR),
+			"loaded marks for absent or invalid wall faces");
 		// Repeated bursts must not grow the save without bound. North and
 		// west marks belong to separate faces of the same tile.
 		for (int z = 0; z < 20; ++z)

@@ -2,11 +2,11 @@
 
 **Independent shotgun pellets and optional projectile piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom).**
 
-[**Download Linux Test 4**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) · [Try the examples](#try-it) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
+[**Download Linux Test 5**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.5) · [Try the examples](#try-it) · [Build guide](INSTALL.md) · [Shotguns](#shotgun-rules-for-modders) · [Piercing](PIERCING.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
 
 ## Four shots with the UFO rifle
 
-Each slow-motion replay shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). [Linux Test 4](#try-it) includes both.
+Each slow-motion replay shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). [Linux Test 5](#try-it) includes both.
 
 ### 1. Classic shotgun · Oxce3D style
 
@@ -108,16 +108,16 @@ items:
 
 ## Try it
 
-[Linux Test 4](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.4) is the full **OXCE 8.7.1** game for Linux x86-64 with both patches built in. It uses a separate test profile. You need your own original game data. The rifle demos use **UFO**.
+[Linux Test 5](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.5) is the full **OXCE 8.7.1** game for Linux x86-64 with both patches built in. It uses a separate test profile. You need your own original game data. The rifle demos use **UFO**.
 
-1. Make the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.4/OXCEjuice-8.7.1-test4-linux-x86_64.AppImage) executable and launch it, or unpack the [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.4/OXCEjuice-8.7.1-test4-linux-x86_64.tar.gz) and run `play.sh`.
+1. Make the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.5/OXCEjuice-8.7.1-test5-linux-x86_64.AppImage) executable and launch it, or unpack the [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.5/OXCEjuice-8.7.1-test5-linux-x86_64.tar.gz) and run `play.sh`.
 2. In **UFO → Mods**, enable **Shotgun test** only, apply and quit. The three bundled demos all change the same clip.
 3. Find `ShotgunTest/Ruleset/shotgun_test.rul` in your [test profile](#test-profile). Back it up outside the mod folder, then replace its entire contents with **one** block above. Use the same file for the single AP rounds.
 4. Restart and take a standard rifle into **New Battle**. For the wall comparison, save before firing. Hold **Ctrl** and aim beyond two thin walls. Have a spotter watch the far side. Change only `pierceKeepWalls`, restart and reload the save.
 
 ### Test profile
 
-The launcher keeps your edits in `~/.local/share/oxcejuice/8.7.1-test4/mods/`. If you set `XDG_DATA_HOME`, use it in place of `~/.local/share`. Restore your backup to return to the original demo. Disable the demos before returning to regular play.
+The launcher keeps your edits in `~/.local/share/oxcejuice/8.7.1-test5/mods/`. If you set `XDG_DATA_HOME`, use it in place of `~/.local/share`. Restore your backup to return to the original demo. Disable the demos before returning to regular play.
 
 ### Bundled demos
 
@@ -288,7 +288,7 @@ debug view shows the special count, follow-through, ordinary damage and presenta
 
 | Rules | Where | Effect |
 | --- | --- | --- |
-| `shotgunPellets` | Ammo | Total count including the aimed pellet. Use at least 2 for a moving spread. |
+| `shotgunPellets` | Ammo | Total count including the aimed pellet. Use 0 for a normal round or at least 2 for a spread. The shotgun patch rejects counts outside 0–4,096 when loading the rules. |
 | `shotgunBehavior`, `shotgunSpread` | Ammo | Mode 0 reduces accuracy for successive pellets. Mode 1 groups around the aimed path. Spread defaults to 100. |
 | `shotgunChoke` | Weapon | Adjusts grouping in mode 1. Defaults to 100. |
 | `fireSound` | Ammo or weapon | Sound at the muzzle. Ammo takes priority. |
@@ -355,7 +355,7 @@ On the tested stock revision only direct-damage shells trace extra pellets, and 
 
 ## Checked against OXCE
 
-The [regression suite](tests/README.md) runs stock OXCE, each patch alone and both together. The expanded suite passed 682 launches and 3,138 firing actions. A separate [mod check](tests/README.md#mod-checks) compared scripted and unscripted damage in three mods. See the [timings](tests/README.md#performance) for 7, 64 and 100 pellets.
+The [regression suite](tests/README.md) covers stock OXCE, each patch alone and both together. It checks 3,168 firing actions across 718 launches, including guided shots, skipped playback and whether cosmetic trails can change damage or XP. A separate [mod check](tests/README.md#mod-checks) compares scripted and unscripted damage in three mods. See the [timings](tests/README.md#performance) for 7, 64 and 100 pellets.
 
 The replays above use controlled firing lanes in UFO battles. For these captures the test makes both sides of the wall visible. In play, sparks appear only where your squad can see.
 

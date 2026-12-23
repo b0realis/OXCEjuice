@@ -1,0 +1,41 @@
+diff --git a/src/Battlescape/BattlescapeState.cpp b/src/Battlescape/BattlescapeState.cpp
+index 7cd4941..f9cda9c 100644
+--- a/src/Battlescape/BattlescapeState.cpp
++++ b/src/Battlescape/BattlescapeState.cpp
+@@ -2568,7 +2568,7 @@ void BattlescapeState::setStateInterval(Uint32 interval)
+  * Gets pointer to the game. Some states need this info.
+  * @return Pointer to game.
+  */
+-Game *BattlescapeState::getGame() const
++Game *BattlescapeState::getGame()
+ {
+ 	return _game;
+ }
+diff --git a/src/Battlescape/BattlescapeState.h b/src/Battlescape/BattlescapeState.h
+index 746f3a4..f481cb8 100644
+--- a/src/Battlescape/BattlescapeState.h
++++ b/src/Battlescape/BattlescapeState.h
+@@ -222,8 +222,8 @@ public:
+ 	void handleState();
+ 	/// Sets the state timer interval.
+ 	void setStateInterval(Uint32 interval);
+-	/// Gets game.
+-	Game *getGame() const;
++	/// The game exists before New Battle creates its BattlescapeState.
++	static Game *getGame();
+ 	/// Gets map.
+ 	Map *getMap() const;
+ 	/// Show debug message.
+diff --git a/src/Savegame/SavedBattleGame.cpp b/src/Savegame/SavedBattleGame.cpp
+index 240b22a..710fec7 100644
+--- a/src/Savegame/SavedBattleGame.cpp
++++ b/src/Savegame/SavedBattleGame.cpp
+@@ -3029,7 +3029,7 @@ void SavedBattleGame::calculateModuleMap()
+  */
+ SavedGame *SavedBattleGame::getGeoscapeSave() const
+ {
+-	return _battleState->getGame()->getSavedGame();
++	return BattlescapeState::getGame()->getSavedGame();
+ }
+ 
+ /**

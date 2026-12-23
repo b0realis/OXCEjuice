@@ -44,8 +44,13 @@ The patch broke the wall with zero rear hits. The next shell can use the gap.
 
 [Build and reverse the patches](INSTALL.md) · [Four replays and rules](README.md#four-shots-with-the-ufo-rifle) · [Combined examples](COMBINED.md) · [Reproduction and results](tests/README.md)
 
-The four-build suite covers 682 OXCE launches. Separate tests with controlled
+The four-build suite covers 718 OXCE launches. Separate tests with controlled
 ammo overrides in X-Piratez, The X-Com Files and Final Mod Pack exercise
 damage scripts and playback parity. Very large explosive volleys can still
 stall a frame. The [timings](tests/README.md#performance) measure simulation
 work on one machine. Campaign balance remains open for playtesting.
+
+The [optional New Battle fix](fixes/new-battle.patch) addresses a null
+member call in stock OXCE during squad generation. It can be reviewed and
+applied independently of either projectile patch. See the
+[sanitizer instructions](tests/README.md#sanitizers) to reproduce the check.
