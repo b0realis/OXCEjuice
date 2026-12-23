@@ -50,7 +50,8 @@ damage scripts and playback parity. Very large explosive volleys can still
 stall a frame. The [timings](tests/README.md#performance) measure simulation
 work on one machine. Campaign balance remains open for playtesting.
 
-The [optional New Battle fix](fixes/new-battle.patch) addresses a null
-member call in stock OXCE during squad generation. It can be reviewed and
-applied independently of either projectile patch. See the
-[sanitizer instructions](tests/README.md#sanitizers) to reproduce the check.
+## Separate upstream suggestion
+
+[New Battle squad deployment](fixes/new-battle.md) can call a member
+through a null battle state in stock OXCE. The [small fix](fixes/new-battle.patch)
+can be reviewed and applied independently of both projectile patches.
