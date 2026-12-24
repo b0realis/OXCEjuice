@@ -12,6 +12,7 @@ LOADOUTS = {
     "xp": ("piratez", "piratez", "STR_SAWED_OFF", "STR_BUCKSHOT"),
     "xf": ("x-com-files", "x-com-files", "STR_SHOTGUN", "STR_SHOTGUN_SHELLS"),
     "fm": ("xcom1", "final-mod-pack", "STR_PUMP_ACTION", "STR_PUMP_ACTION_SHELLS"),
+    "40k": ("40k", "40k", "STR_SHOTGUN", "STR_SHOTGUN_SHELLS"),
 }
 
 

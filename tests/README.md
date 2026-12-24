@@ -4,8 +4,8 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. Neither patch installs these test files.
 
-The complete run on the pinned OXCE revision used **718 game launches**
-for **3,168 firing actions**. A three-shell burst counts as one action.
+The complete run on the pinned OXCE revision used **728 game launches**
+for **3,178 firing actions**. A three-shell burst counts as one action.
 Six launches only test ruleset loading. Each build with the shotgun patch
 accepts 4,096 pellets and rejects −1 and 4,097 with the offending item ID.
 The [mod checks](#mod-checks), [timings](#performance) and [sanitizers](#sanitizers)
@@ -16,9 +16,9 @@ covers a separate set of unmodified mod weapons, playback and training.
 | Executable | Launches | Actions | Purpose |
 | --- | ---: | ---: | --- |
 | Stock OXCE | 33 | 362 | Establish controls and reproduce the original wall and map-edge cases. |
-| Shotgun only | 210 | 1,260 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
-| Piercing only | 116 | 137 | Check single rounds, intact walls, permanent marks and stock shotguns. |
-| Both patches | 359 | 1,409 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
+| Shotgun only | 213 | 1,263 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
+| Piercing only | 118 | 139 | Check single rounds, intact walls, permanent marks and stock shotguns. |
+| Both patches | 364 | 1,414 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
 
 ## Build four clean configurations
 
@@ -82,8 +82,9 @@ damage through two 10-armour barriers and a line of two targets.
 | Two retained walls, kinetic and beam | Verify damage of 19 and 39 HP respectively. Check the original wall, blocked sight, blocked movement and collision for another shot. |
 | Empty lane after two intact walls | Three piercing pellets at six voxels per tick. The visible trail must cross the far face and finish in 19 ticks, with the same result as a skipped shot. |
 | Same two walls at 6, 16 and 100 voxels per tick | Flight takes 28, 11 and 2 ticks. A fast round can cross both walls in one tick. Damage, cost and RNG state must agree at all speeds and with skipped playback. |
+| Two 7-armour panels with `ToTile: 0.7` | Each costs 10. A 40-power round deals 19 damage past both, with or without skipping. Widening the multiplier before division used to charge 11 per panel. |
 | Insufficient budget or failed terrain roll | Mark only walls the projectile actually crossed. Mission objectives still take normal damage. |
-| Wall pixels after sparks expire | Check the chipped or charred rim, redraw, fog of war, save and reload, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
+| Wall pixels before and after the flash | Check visible breach chips, puncture highlights, immediate fog changes, chipped or charred rims, redraw, save and reload, replacing a mark, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
 | Three special pellets, then one special with two weak ordinary pellets | Three hits versus one. Follow-through cannot share a puncture. |
 | Solid wall inserted after aiming | The stock rifle still deals 39 HP. Live checks stop the configured piercing round and the three-pellet group, including arcing shots and skipped playback. |
 | Wall behind the projectile, then walls on both sides | A rear wall alone leaves the original hits intact. It cannot mask a new obstacle ahead. |
@@ -133,6 +134,8 @@ in scenarios that need a casualty.
 | Impact sounds | In mono and stereo, the dummy SDL mixer receives four early samples and a final one. With `shotgunPelletSound: 13` the mix contains four cannon impacts and one rifle hit. With `-1` only the rifle hit remains. Setting just `hitSound: 13` changes all five. |
 | Volume and limit | Zero volume or a zero sound limit leaves just the final sound. A limit of two allows two early sounds. A limit of 999 in a twelve-pellet shell is capped at eight early sounds. |
 | Impact animation | On a tight hit, frame 36 appears on six early hits and frame 26 on the last hit. Setting `shotgunPelletHitAnimation: -1` leaves only frame 26. |
+| Two simultaneous hits | With the first impact visible, sample the pixels around the second. Its sprite must appear on a visible tile and leave explored ground in fog unchanged. |
+| Staggered hits | While the last pellet is still flying, the first wall hit advances on flight ticks 4, 7 and 10 after contact. A 50 ms frame spans three or four 16 ms ticks. |
 | Cosmetic changes | Swapping trails and using a sound list preserves hits, damage, firing XP, TU, duration, off-map flag and deaths across matched bursts with zero, one and seven pellets. |
 
 ### Flight, terrain and special pellets
@@ -141,6 +144,7 @@ in scenarios that need a casualty.
 | --- | --- |
 | Two spread modes, 48 seeds each | Speeds 2, 6 and 20, and a fast round with vapour, agree with skipped playback on every recorded field except animation duration. |
 | Seven simultaneous contacts with a west wall | In the stock control, the aimed pellet destroys the wall and six extras hit behind it. The patched group breaks the wall with no rear hits. |
+| Normal aim and Ctrl on a solid wall | Count 100 impact sprites in each tightly grouped shot. Both shots must break the full-height wall and leave the unit behind it untouched. Ctrl can change the aim point, so a window or low obstacle would be a different test. |
 | Nine staggered contacts, direct and explosive variants | A weak shell leaves the wall standing. The third path stops by default. With `shotgunFollowThrough: true` it reaches the rear target only if special. Test zero, two, three and all special pellets with normal and skipped playback. |
 | 2×2 Reaper | Three blasts and seven direct impacts cause 505 damage and two firing XP. Also check three pellets with zero, one and three special. |
 | Off-centre Reaper | At radius two the blast misses. At three it deals 11 splash damage. At four the far corner is reached first, yet the stronger near-side exposure still gives exactly 11. |
@@ -158,6 +162,35 @@ in scenarios that need a casualty.
 | Fatal impact | Mixed HE and AP shells produce a normal collapse for an AP kill and immediate death for an HE kill, independent of playback speed. |
 | Spawn safety | At the end of the shot every newly created unit is at full health with zero stun. |
 | Aimed pellet off map | When only the aimed pellet carries a spawn effect, later hits cannot inherit it. With all special, the same shot creates items. |
+
+### Terrain chain timing
+
+A separate instrumented run counted terrain-only calls to
+`ExplosionBState::think` and recorded the interval requested at each
+blast. The fixture used the one-, two- and three-drum lanes in
+`check_chain`. Stock and combined builds fired a single AP round.
+The combined build also fired seven pellets. All three groups ran at
+fire speeds 2 and 20 and with flight skipped (27 actions).
+
+| Drums | Terrain animation ticks | Scheduled time at 50 ms per tick |
+| ---: | ---: | ---: |
+| 1 | 13 | 650 ms |
+| 2 | 26 | 1,300 ms |
+| 3 | 39 | 1,950 ms |
+
+For the three-drum buckshot case, flight fell from 35 ticks to 4, then 1
+with skipping. Terrain still took 39 ticks. Damage stayed at 50 HP and
+the final combat RNG matched across playback modes. These are scheduled
+intervals. The headless test advances the queue without sleeping, so its
+CPU time is much shorter than the animation on screen.
+
+OXCE applies the blast, runs its animation, checks casualties and then
+queues the next terrain blast. It already shortens the interval to 1 ms
+once the chain counter exceeds six. See
+[pWWWa's timing note](https://openxcom.org/forum/index.php?msg=179619).
+Any experiment with overlapping terrain visuals should preserve that
+simulation order, camera behaviour, sound limits and casualty handling.
+Neither patch changes the global automatic or reaction-fire cadence.
 
 ### Changes during flight and experience
 
@@ -217,8 +250,8 @@ Reaper's four tiles separately for each of the three explosions.
 Run the optional mod suite with the same four-build workspace. Supply
 one or more local profiles using the keys below. Each profile
 needs `UFO/`, `mods/` and a New Battle `battle.cfg` under the master ID
-(`piratez/`, `x-com-files/` or `xcom1/`, respectively). Use the default
-New Battle settings with a clear firing lane at the east edge of the map.
+(`piratez/`, `x-com-files/`, `xcom1/` or `40k/`, respectively). Use a
+New Battle with a clear firing lane at the east edge of the map.
 The runner copies the battle configuration and links game data into a
 temporary profile. It writes the ammo overrides there. No mod files or
 original game data are bundled here.
@@ -226,26 +259,65 @@ original game data are bundled here.
 ~~~sh
 python3 tests/mods.py "$work/patched/build/bin/openxcom" \
     "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom" \
-    xp=/profiles/piratez xf=/profiles/files fm=/profiles/final
+    xp=/profiles/piratez xf=/profiles/files fm=/profiles/final 40k=/profiles/40k
 ~~~
 
 Each row uses the installed weapon and compatible clip with **controlled**
 120-power ammo overrides. HE fires three special pellets with radius two.
 AP goes through two retained 10-armour walls. A second run adds an OXCE
-`hitUnitAmmo` script returning zero power. All 24 normal/skipped pairs
+`hitUnitAmmo` script returning zero power. All 32 normal/skipped pairs
 agreed on combat results and final RNG state. Each HE shot produced three
 big impact sprites. Each AP shot left both walls intact. The script kept
-the contact counts and reduced target HP loss to zero in all 12 cases.
+the contact counts and reduced target HP loss to zero in all 16 cases.
 
 | Mod and weapon | Shotgun HE | Piercing AP | Both HE | Both AP |
 | --- | ---: | ---: | ---: | ---: |
 | X-Piratez o2, sawed-off | 334 | 70 | 334 | 210 |
 | The X-Com Files 4.2, shotgun | 306 | 46 | 306 | 246 |
 | Final Mod Pack 4.1, pump action | 359 | 119 | 359 | 359 |
+| 40K 039, shotgun | 358 | 97 | 358 | 295 |
 
 Values are HP lost by a high-health test target before adding the script.
 Piercing alone fires one AP round. The combined AP case fires three.
 Armour, scripts and weapon rules differ between mods.
+
+### 40K incendiary ammunition
+
+A separate check inspected the loaded OXCE item rules, including inheritance.
+Of 145 definitions with more than one pellet (87 X-Piratez, 42 The X-Com
+Files, 7 Final Mod Pack and 9 40K), one used area damage. None had a
+unit or item spawn rule. This checks the installed versions above and
+does not cover effects added by scripts.
+
+The exception was the Arbites shotgun in 40K 039. A local probe fired
+`STR_SHOTGUNPD` using its incendiary action (auto, one shot from ammo
+slot 2) with `STR_SHOTGUN_SHELLS_INC` at three tiles, seed 10001.
+The original clip defines six pellets, 60 power and radius two.
+The probe counted calls to `TileEngine::explode`, since several visual
+sprites can represent one explosion.
+
+| Rules | Blasts | Target HP lost | Firing XP |
+| --- | ---: | ---: | ---: |
+| Stock OXCE, original clip | 1 | 18 | 1 |
+| Shotgun alone or both patches, original clip | 6 | 86 | 2 |
+| Both patches, `shotgunSpecialPellets: 1` | 1 | 48 | 2 |
+| Both patches, `shotgunPellets: 1` | 1 | 18 | 1 |
+
+Every shot spent one round and 12 TU. Skipping playback preserved the
+results and final combat RNG in each case. The one-pellet override also
+matched stock's final RNG. These numbers describe one encounter.
+The five ordinary pellets can still hurt a unit when
+only one pellet is special.
+
+To repeat the probe, use a throwaway copy of the test runner with
+40K 039 active. Load the clip into slot 2 and select `BA_AUTOSHOT` for
+both the clip lookup and the action. Leave the runner's burst flag off
+because this action spends one round. Use `TEST_NEAR=1`, `TEST_SHOTS=1`,
+`TEST_SPEED=2` and the original six pellets. Record one event per call
+to `TileEngine::explode` and the target's HP before and after the action.
+Restart from the same battle setup for each override in the table and
+set the runner's expected pellet count to one for the final row.
+Repeat with `TEST_SKIP=1`.
 
 ### Earlier checks with unmodified loadouts
 
@@ -268,6 +340,32 @@ new checks above add explicit HE and AP overrides. Spawning and chain reactions
 use controlled UFO fixtures. Campaign balance and other loadouts remain untested.
 
 ## Performance
+
+### Drawing trails during flight
+
+On an Apple M4, a local instrumented build timed just `Map::draw()` in the
+640×400 UFO test battle. Both patches were active. The baseline was
+`98bf0b5`. Each number is the median of 48 shots' mean draw times per
+flight frame, alternating build order and discarding three warm-up shots
+per run. These figures exclude simulation, display and deliberate delays.
+
+| Scene at speed 6 | Pellets | Before | After |
+| --- | ---: | ---: | ---: |
+| Tight group | 7 | 0.578 ms | 0.515 ms |
+| Tight group | 100 | 2.774 ms | 1.277 ms |
+| Choked spread | 100 | 2.781 ms | 2.541 ms |
+| Two retained walls | 100 | 2.755 ms | 1.219 ms |
+| Different lead and secondary sprites | 64 | 1.928 ms | 0.967 ms |
+
+The renderer skips tiles outside the volley. It also draws consecutive
+identical trails once, comparing the sprite, direction and every displayed
+voxel. Each pellet still has its own trajectory, collisions and damage.
+With hit flashes disabled to isolate the trails, 1,976 flight frames
+matched baseline pixel checksums across seven cases and two replays.
+In a separate simulation run, a 100-blast shell took 104.3 ms before and
+104.7 ms after. Explosive damage processing remains the expensive case.
+
+### Timing the simulation
 
 Use the Release executables built above and run the benchmark on an idle
 machine. The runner prints CSV. Zero in the pellet column means an ordinary
@@ -325,6 +423,26 @@ Batching those updates could change what the next hit observes.
 For very large spreads, limit `shotgunSpecialPellets` if only a few
 pellets need an explosive payload.
 
+### Rechecking retained walls
+
+On the same M4, `benchmark.measure` ran the through-cover case at speed
+6, three times per executable with 60 timed shots after three warm-ups.
+The runs alternated baseline and updated binaries in both orders. The
+table gives the median of the three run medians in milliseconds. This
+isolates simulation work with two intact panels. It excludes drawing.
+
+| Projectiles | Before | After |
+| --- | ---: | ---: |
+| Single AP round, piercing alone | 0.918 | 0.934 |
+| 7 pellets, both patches | 1.073 | 1.082 |
+| 100 pellets, both patches | 4.104 | 3.931 |
+
+The updated tracer reserves space for the known path, drops already
+passed corner checks and skips unused length calculations. The stress
+case improved by about 4%. The small shots were within 0.02 ms of the
+baseline. Every result row matched, including contact counts, flight
+frames and final combat RNG.
+
 ### Guided flight and robustness fixes
 
 The guided three-pellet fixture used to take 42 frames even with a skip
@@ -355,11 +473,11 @@ at that point. The [optional startup fix](../fixes/new-battle.patch) makes
 the getter static so it can read the existing shared game pointer safely.
 Neither gameplay patch requires it.
 
-With that fix applied, the combined executable passed 223 additional
+With that fix applied, the combined executable passed 260 additional
 launches under AddressSanitizer and UndefinedBehaviorSanitizer with no
-diagnostics. These covered guidance, piercing, shared openings, terrain
-chains, large targets, casualties and scripted training. Leak detection
-was disabled.
+diagnostics. These covered impact visibility and timing, normal and
+forced aim, guidance, piercing, shared openings, terrain chains, large
+targets, casualties and scripted training. Leak detection was disabled.
 
 To run the full suite with the same checks, start a fresh combined source
 tree as above. After applying both gameplay patches and before configuring

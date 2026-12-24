@@ -6,7 +6,7 @@
 
 ## Four shots with the UFO rifle
 
-Each slow-motion replay shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). [Linux Test 5](#try-it) includes both.
+Each slow-motion replay shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). [Linux Test 5](#try-it) includes both. The wall replays show the newer flashes on `main`. Test 5 has the earlier, smaller sparks.
 
 ### 1. Classic shotgun · Oxce3D style
 
@@ -63,7 +63,7 @@ items:
 </picture>
 </p>
 
-One armour-piercing (AP) round breaks through both walls and costs the Sectoid **19 HP**. The next shot has a clear path. With `pierceKeepWalls: false`, the usual terrain damage rules decide which panels break.
+One armour-piercing (AP) round knocks chips from both walls and costs the Sectoid **19 HP**. The next shot has a clear path. With `pierceKeepWalls: false`, the usual terrain damage rules decide which panels break.
 
 [MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-breach.mp4) · [Still frame](pictures/ap-breach.png) · [Config (.rul)](examples/ap-breach.rul)
 
@@ -88,7 +88,7 @@ items:
 </picture>
 </p>
 
-Same shot, same **19 HP** lost. Only `pierceKeepWalls` changed. The marks stay on the brickwork, but both panels still block sight and movement. The next round has to pierce them again.
+Watch for a **gold flash** where the round enters each wall, then a smaller spray on the far side. Same shot, same **19 HP** lost. Only `pierceKeepWalls` changed. The marks stay on the brickwork, but both panels still block sight and movement. The next round has to pierce them again.
 
 [MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-puncture.mp4) · [Still frame](pictures/ap-puncture.png) · [Config (.rul)](examples/ap-puncture.rul)
 
@@ -103,6 +103,13 @@ items:
       RandomType: 3
       ToTile: 1.0
 ```
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/ap-puncture-detail.png">
+  <img src="pictures/ap-puncture-detail.gif" alt="Slow close-up of the two flashes. The bullet passes through and the first mark stays on the brickwork.">
+</picture>
+
+*The same shot up close, slowed down.* [Replay both wall strikes](pictures/ap-puncture-detail.gif)
 
 **Why the same damage?** Both tests fix the damage roll with `RandomType: 3`. Each wall has 10 armour. With `ToTile: 1.0`, the round spends 10 power crossing each panel, even when the wall stays up. That leaves 20 power to hit the Sectoid before armour. [How piercing works](PIERCING.md#rules)
 
@@ -143,7 +150,10 @@ The weapon spends one round per shell and the usual time units for the action. E
 
 **Piercing** lets a projectile carry on after its own hit if it has enough power left. **Follow-through** lets a later special pellet use a real opening made earlier in the same shell. Both features are off by default.
 
-[![A volley crosses two brick walls on a farm. Both walls remain standing.](pictures/through-cover.png)](pictures/through-cover.gif)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/through-cover.png">
+  <img src="pictures/through-cover.gif" alt="The first panel takes several hits. Three pellets travel on through a second panel. Both walls remain standing.">
+</picture>
 
 *One shell, two walls, three hits.* In this slowed replay, seven stun pellets stop at the first wall. Three armour-piercing pellets cross both panels and hit the Sectoid. [Watch the mixed shot](pictures/through-cover.gif) · [Exact rifle settings](test-mod/CombinedTest/Ruleset/combined_test.rul)
 
@@ -166,6 +176,8 @@ For **units**, a round must cause HP loss and have enough power to cross the bod
 `shotgunPellets` sets the total. `shotgunSpecialPellets` decides how many get the ammo's full effects, including blasts, spawning and optional piercing. Ordinary pellets deal direct damage.
 
 > **Check existing explosive and spawning ammo before starting a campaign.** Unless a parent rule sets a count, **every pellet is special by default**. A ten-pellet HE shell can produce ten explosions.
+>
+> The [40K Arbites incendiary test](tests/README.md#40k-incendiary-ammunition) shows why the two counts matter. With six pellets, setting `shotgunSpecialPellets: 1` leaves five direct hits possible. For the stock single blast with no extras, set `shotgunPellets: 1`.
 
 | `shotgunSpecialPellets` | On a ten-pellet shell |
 | --- | --- |
@@ -355,7 +367,7 @@ On the tested stock revision only direct-damage shells trace extra pellets, and 
 
 ## Checked against OXCE
 
-The [regression suite](tests/README.md) covers stock OXCE, each patch alone and both together. It checks 3,168 firing actions across 718 launches, including guided shots, skipped playback and whether cosmetic trails can change damage or XP. A separate [mod check](tests/README.md#mod-checks) compares scripted and unscripted damage in three mods. See the [timings](tests/README.md#performance) for 7, 64 and 100 pellets.
+The [regression suite](tests/README.md) covers stock OXCE, each patch alone and both together. It checks 3,178 firing actions across 728 launches, including Ctrl fire, impact visibility, guided shots and skipped playback. A separate [mod check](tests/README.md#mod-checks) compares scripted and unscripted damage in X-Piratez, The X-Com Files, 40K and Final Mod Pack. See the [timings](tests/README.md#performance) for drawing and simulation costs.
 
 The replays above use controlled firing lanes in UFO battles. For these captures the test makes both sides of the wall visible. In play, sparks appear only where your squad can see.
 

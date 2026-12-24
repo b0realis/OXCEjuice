@@ -1,9 +1,61 @@
-# OXCEjuice and OpenXcom3D 1.20
+# OXCEjuice and OpenXcom3D
 
 **Port the timing fix first. Keep Oxce3D's training rules and leave piercing opt-in.**
-The installed mod rules loaded successfully in both engines. A direct patch
+The sampled mod rules loaded successfully in both engines. A direct patch
 would conflict with the existing 3D combat code and change how quickly
 soldiers gain experience.
+
+## Three views on Oxce3D 1.21
+
+A separate pre-merge check on [Oxce3D main at 622089b](https://github.com/b0realis/OpenXcom3D/tree/622089b)
+rendered the same battle action in classic ISO, 3DIso and first person.
+The test used the software renderer at 640×400, pellets in flight enabled,
+fire speed 6 and seed 10001. Six real loadouts at 3 and 11 tiles, played
+normally and skipped in all three views, gave 72 shots. The rig invoked
+the same snapshot action in each view to isolate rendering. It did not
+exercise mouse aiming or GPU presentation.
+
+**Switching views preserved every measured combat result.** Skipping
+changed HP loss in seven of the twelve cases. Stun and the final combat
+RNG changed in eight.
+Each cell gives target HP lost during normal playback and on skip.
+
+| Loadout | 3 tiles | 11 tiles |
+| --- | ---: | ---: |
+| X-Piratez sawed-off | 9 / 7 | 0 / 0 |
+| The X-Com Files shotgun | 40 / 45 | 0 / 0 |
+| Final Mod Pack pump action | 43 / 36 | 14 / 14 |
+| TWoTS shotgun | 50 / 50 | 25 / 25 |
+| TWoTS HG cannon, `STR_HG_FL_AMMO` | 41 / 59 | 45 / 61 |
+| TWoTS dart gun | 23 / 47 | 18 / 23 |
+
+The TWoTS shotgun at three tiles changed its final RNG and stun (5 to 6)
+despite identical HP loss. Compare the entire result when porting
+Juice’s distance-based impact ordering. Preserve Oxce3D’s own damage
+and training rules in the comparison.
+
+### Piercing visuals to verify during the port
+
+A dry run on 1.21 found patch conflicts in 16 distinct source files
+across the two patches. These builds have separate renderers. Juice's [wall replays](README.md#four-shots-with-the-ufo-rifle)
+are classic OXCE. The 1.21 check covers existing pellet flight only.
+Oxce3D has yet to implement Juice piercing or saved wall marks.
+
+- Emit a single world-space contact from the simulation with the entry
+  voxel, face, outcome and first clear exit if one exists. Project it in
+  each camera, including the soldier preview. Never roll damage again
+  when drawing a second view.
+- For a puncture, show a gold flash and a short spray beyond the panel.
+  Anchor the chip or scorch to the face. Check both sides, a rotated
+  camera, night vision, smoke, save/load and replacement of the wall.
+- For a breach, throw a few chips through the opening. Leave no decal
+  floating in empty space. A failed crossing gets the normal stop effect.
+  Test a second shot through the same spot in each case.
+- Check entry and exit visibility independently. A first-person shooter
+  should never see the exit spark through an intact wall. Use the same
+  occlusion and light checks as other impacts and keep the shot moving.
+
+## Earlier comparison on Oxce3D 1.20
 
 This comparison used two separate engines on Apple M4, the local Juice
 patches together on OXCE 8.7.1 (`f0134ef`) and
@@ -83,7 +135,7 @@ launch order breaking ties. This is the first change worth porting.
 
 ## Integration boundary
 
-A dry application against a clean copy of Oxce3D's pinned OXCE source
+The earlier 1.20 check against a clean copy of Oxce3D's pinned OXCE source
 gave the following file counts.
 
 | Juice patch | Files edited by both projects | Direct application failures | Unresolved after three-way application |

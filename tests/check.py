@@ -103,6 +103,7 @@ def check_effects(patched):
     # Even an oversized limit cannot fill all of OXCE's free mixer channels.
     run(patched, count=12, shots=1, near=True, sounds=(9, 0),
         extra="    shotgunPelletSoundLimit: 999\n" + tight)
+    run(patched, shots=1, scene="impactVisibility")
 
     # On seed 10001 the camera follows a secondary pellet. It keeps the pistol trail.
     custom = ("    shotgunPelletSprite: 1\n    shotgunPelletSound: [13, 19]\n"
@@ -180,6 +181,14 @@ def fire_at_wall(exe, limit=None, staggered=False, power=60, explosive=False, fo
 
 
 def check_terrain(stock, patched):
+    # Ctrl may change the aim point. Both aim points hit the same wall in
+    # this tight group. Skip flight to count all sprites before they expire.
+    for scene in ("aimWall", "forceWall"):
+        result = run(patched, count=100, shots=1, wall=True, skip=True, scene=scene,
+                     extra="    power: 60\n    shotgunSpread: 0\n    damageAlter:\n"
+                           "      RandomType: 3\n  - type: STR_RIFLE\n    accuracySnap: 500\n")[0]
+        if not result.broken or result.hits:
+            raise RuntimeError(f"Unexpected cover result for {scene}: {result}")
     before = fire_at_wall(stock)[0]
     if not before.broken or not before.hits:
         raise RuntimeError(f"Stock wall fixture did not reproduce tunnelling: {before}")
@@ -195,7 +204,9 @@ def check_terrain(stock, patched):
     ]:
         case = dict(limit=limit, staggered=staggered, power=power, follow=follow)
         for explosive in (False, True):
-            played = fire_at_wall(patched, speed=2, explosive=explosive, **case)
+            # Keep flying long enough to watch the first hit on the wall.
+            scene = "impactClock" if hits and not explosive else ""
+            played = fire_at_wall(patched, speed=2, explosive=explosive, scene=scene, **case)
             compare(played, fire_at_wall(patched, skip=True, explosive=explosive, **case))
             if (played[0].broken, played[0].hits) != (broken, hits):
                 raise RuntimeError(f"Wrong wall result for {case}, explosive={explosive}: {played[0]}")
@@ -405,14 +416,14 @@ def check_payloads(stock, patched):
 def check_piercing(stock, shotgun, piercing, both):
     """Use real projectile states, seeded rules and a clear lane in a UFO battle."""
     def fire(exe, scene="plates", kind=1, cap=0, power=40, count=0, ammo="", weapon="",
-             special=None, payload=False, speed=2, **extra):
+             special=None, payload=False, speed=2, to_tile=1.0, **extra):
         # Fixed rolls and two 10-armour plates make the remaining power observable.
         ruleset = (f"    power: {power}\n    pierceType: {kind}\n    piercePowerCap: {cap}\n"
-                   "    damageAlter:\n      RandomType: 3\n      ToTile: 1.0\n"
+                   f"    damageAlter:\n      RandomType: 3\n      ToTile: {to_tile}\n"
                    "    shotgunSpread: 0\n" + special_rule(special) + ammo +
                    "  - type: STR_RIFLE\n    accuracySnap: 500\n    accuracyAuto: 500\n" + weapon)
         wall = scene in ("plates", "guided", "solid", "lob", "insert", "insertArc",
-                         "behind", "bothSides", "breach", "exit", "kept", "keptOnce", "stopped", "objective")
+                         "behind", "bothSides", "breach", "exit", "fractional", "kept", "keptOnce", "stopped", "objective")
         case = dict(count=count, shots=1, scene=scene, near=not wall, wall=wall, payload=payload,
                     extra=ruleset, **extra)
         played = run(exe, speed=speed, **case)
@@ -431,6 +442,8 @@ def check_piercing(stock, shotgun, piercing, both):
     # The fixture also samples the rendered wall and reloads the actual battle.
     keep = "    pierceKeepWalls: true\n"
     for exe in (piercing, both):
+        # Seven armour at 70% tile damage costs exactly ten points per wall.
+        expect(fire(exe, "fractional", ammo=keep, to_tile=0.7), hits=1, damage=19, broken=0)
         for kind, loss in ((1, 19), (2, 39)):
             expect(fire(exe, "kept", kind=kind, ammo=keep), hits=1, damage=loss, broken=0, xp=1)
         # Piercing may resolve several contacts in a tick. None may cost

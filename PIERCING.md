@@ -44,9 +44,11 @@ all its crossings. It uses the first configured sound, so it never draws
 a combat random number. In mono, single rounds keep only the usual final
 sound because stock OXCE cannot attenuate that extra sample. Pellet groups
 use their existing [sound limits](README.md#shotgun-rules-for-modders).
-The sparks fade over four short stages (128 ms in total) timed from the
-impact. They never enter the explosion queue or pull the camera to a new
-target. A round that pierces a wall keeps moving in the same frame.
+A broken panel throws chips through the gap. A wall left standing shows
+a [gold flash that contracts to the mark](pictures/ap-puncture-detail.gif).
+The puncture lasts six 32 ms frames (192 ms). Other sparks last four
+(128 ms). They start at contact, stay out of the explosion queue and
+leave the camera alone. A round that pierces a wall keeps moving in the same frame.
 At high speed it can cross several walls in one frame, paying for each.
 
 Piercing rounds check new obstacles as they travel, including the side
@@ -79,7 +81,9 @@ wall, including the final blast from a piercing explosive round.
 
 Marks stay with the wall across turns and battle saves. They appear only
 on visible, painted pixels of the face. Destroying or replacing the face
-removes its marks. Each face keeps up to 16 distinct marks, oldest out first.
+removes its marks. Each face keeps up to 16 distinct impact voxels.
+Hitting the same spot renews the mark and replaces its rim with the
+latest bullet chip or beam scorch. The least recent mark goes first.
 On reload, the game checks marks against the restored terrain and discards
 entries for missing faces or coordinates outside the recorded tile.
 No new graphics or changes to the binary tile format are required.

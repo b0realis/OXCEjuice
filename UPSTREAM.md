@@ -37,6 +37,26 @@ The patch broke the wall with zero rear hits. The next shell can use the gap.
 | Piercing | `pierceType` defaults off. On its own this patch retains stock shotgun behaviour. Together, only special pellets can pay to cross a barrier or unit. A body can be crossed once per projectile. |
 | Saves | The optional `pierceKeepWalls` setting adds cosmetic marks to battle saves. A mark grants no passage to later shots. The binary tile layout stays unchanged. |
 
+## Review with mod authors
+
+[Meridian](https://openxcom.org/forum/index.php?msg=179627) leaves the
+technical choice to Yankes and asks for feedback from X-Piratez, The
+X-Com Files and 40K before major balance changes. The clearest case to
+show them is the [40K Arbites incendiary round](tests/README.md#40k-incendiary-ammunition).
+With its original rules, one seeded shot produced one blast in stock and
+six in Juice. Setting only one special pellet still leaves five direct
+impacts. Setting the total to one matched stock in this test.
+
+[Yankes's Ctrl report](https://openxcom.org/forum/index.php?msg=179608)
+also has a regression test. Normal aim and forced aim each produced
+100 impacts against a solid wall. The wall broke and the unit behind it
+was safe in both cases. This tests the same obstacle at both aim points.
+
+[pWWWa’s observation](https://openxcom.org/forum/index.php?msg=179619)
+about impact timing also held in a [three-drum test](tests/README.md#terrain-chain-timing).
+Skipping projectile flight still left 39 terrain animation ticks.
+I would review any change to cascading explosions separately.
+
 **Two questions for review**
 
 1. Is the all-special default acceptable for existing explosive mod ammo?
@@ -44,8 +64,8 @@ The patch broke the wall with zero rear hits. The next shell can use the gap.
 
 [Build and reverse the patches](INSTALL.md) · [Four replays and rules](README.md#four-shots-with-the-ufo-rifle) · [Combined examples](COMBINED.md) · [Reproduction and results](tests/README.md)
 
-The four-build suite covers 718 OXCE launches. Separate tests with controlled
-ammo overrides in X-Piratez, The X-Com Files and Final Mod Pack exercise
+The four-build suite covers 728 OXCE launches. Separate tests with controlled
+ammo overrides in X-Piratez, The X-Com Files, 40K and Final Mod Pack exercise
 damage scripts and playback parity. Very large explosive volleys can still
 stall a frame. The [timings](tests/README.md#performance) measure simulation
 work on one machine. Campaign balance remains open for playtesting.

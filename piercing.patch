@@ -72,7 +72,7 @@ index c112ccb..697f161 100644
  };
  
 diff --git a/src/Battlescape/Map.cpp b/src/Battlescape/Map.cpp
-index 3665cd1..32a3b22 100644
+index 3665cd1..e3a39a6 100644
 --- a/src/Battlescape/Map.cpp
 +++ b/src/Battlescape/Map.cpp
 @@ -300,6 +300,22 @@ void Map::think()
@@ -85,10 +85,10 @@ index 3665cd1..32a3b22 100644
 +	const Uint32 now = SDL_GetTicks();
 +	for (auto &spark : _sparks)
 +	{
-+		if (spark.frame == SparkFrames)
++		if (!spark.active())
 +			continue;
 +		const Uint32 elapsed = now - spark.start;
-+		const int frame = std::min<int>(SparkFrames, elapsed / SparkFrameMs);
++		const int frame = std::min<int>(spark.duration(), elapsed / SparkFrameMs);
 +		if (spark.frame != frame)
 +		{
 +			spark.frame = frame;
@@ -127,7 +127,7 @@ index 3665cd1..32a3b22 100644
  						// Draw object
  						tmpSurface = tile->getSprite(O_OBJECT);
  						if (tmpSurface)
-@@ -1834,9 +1832,93 @@ void Map::drawTerrain(Surface *surface)
+@@ -1834,9 +1832,142 @@ void Map::drawTerrain(Surface *surface)
  		}
  	}
  
@@ -135,25 +135,72 @@ index 3665cd1..32a3b22 100644
 +	// redraw so a spark never gives away activity behind the fog of war.
 +	for (const auto &spark : _sparks)
 +	{
-+		if (spark.frame == SparkFrames || spark.point.toTile().z != _camera->getViewLevel())
++		if (!spark.active() || spark.point.toTile().z != _camera->getViewLevel())
 +			continue;
 +		const auto *sparkTile = _save->getTile(spark.point.toTile());
 +		if (!sparkTile || !sparkTile->getVisible())
 +			continue;
 +		Position pos;
 +		_camera->convertVoxelToScreen(spark.point, &pos);
++		if (spark.type == SparkType::Puncture)
++		{
++			// A gold star breaks into chips and leaves the hole visible.
++			// Stay in the same palette ramp even on the last fade step.
++			const int age = spark.frame;
++			const int gold = Palette::blockOffset(1) + age;
++			auto dot = [&](int dx, int dy, int shade)
++			{
++				surface->setPixel(pos.x + dx, pos.y + dy, gold + shade);
++			};
++			if (age < 3)
++				dot(0, 0, 0);
++			for (int sign : {-1, 1})
++			{
++				if (age < 3)
++				{
++					for (int r = 1; r <= 4 - age; ++r)
++					{
++						dot(sign * r, 0, r - 1);
++						dot(0, sign * r, r - 1);
++					}
++					dot(sign, sign, 1);
++					dot(sign, -sign, 1);
++				}
++				const int reach = 2 + age;
++				dot(sign * reach, sign * (reach - 1), age);
++				dot(sign * (reach - 1), -sign * reach, age);
++				if (age < 4)
++				{
++					dot(sign * reach, sign * reach, 4);
++					dot(sign * reach, -sign * reach, 4);
++				}
++			}
++			continue;
++		}
 +		// A bright pinprick contracts to the mark. On the far side,
 +		// three flecks spread apart and fade into the original palette.
 +		const int age = spark.frame;
 +		const int hot = Palette::blockOffset(1) + 1 + age * 3;
-+		if (!spark.exit || age == 0)
++		if (spark.type != SparkType::Exit || age == 0)
 +			surface->setPixel(pos.x, pos.y, hot);
-+		if (spark.exit)
++		if (spark.type == SparkType::Exit)
 +		{
 +			const int reach = 1 + age;
 +			surface->setPixel(pos.x - reach, pos.y - 1 - age / 2, hot);
 +			surface->setPixel(pos.x + reach, pos.y - reach, hot + 1);
 +			surface->setPixel(pos.x + age, pos.y + reach, hot + 2);
++		}
++		else if (spark.type == SparkType::Breach)
++		{
++			// A broken panel throws chips out and down through the gap.
++			const int spread = 2 + 2 * age;
++			const int fall = age * (age - 1);
++			for (int sign : {-1, 1})
++			{
++				surface->setPixel(pos.x + sign * spread, pos.y + fall - 2, hot);
++				surface->setPixel(pos.x + sign * (spread - 1), pos.y + fall - 1, hot + 2);
++				surface->setPixel(pos.x + sign * (age + 1), pos.y + fall + 2, hot + 3);
++			}
 +		}
 +		else if (!age)
 +		{
@@ -174,8 +221,10 @@ index 3665cd1..32a3b22 100644
 +	const int shade = tile->getObstacle(face) ? obstacleShade : getWallShade(face, tile);
 +	const int top = origin.y - tile->getYOffset(face);
 +	Surface::blitRaw(surface, sprite, origin.x, top, shade, half, _nvColor);
++	if (!tile->getVisible() || shade >= 15)
++		return;
 +	const auto *marks = _save->getWallMarks(tile->getPosition(), face);
-+	if (!marks || !tile->getVisible() || shade >= 15)
++	if (!marks)
 +		return;
 +
 +	// Stay inside the painted face, including cutouts and half walls.
@@ -207,12 +256,12 @@ index 3665cd1..32a3b22 100644
 +	}
 +}
 +
-+bool Map::addPiercingSpark(Position point, bool exit)
++bool Map::addPiercingSpark(Position point, SparkType type)
 +{
 +	const auto *tile = _save->getTile(point.toTile());
 +	if (!tile || !tile->getVisible())
 +		return false;
-+	_sparks[_nextSpark] = {point, SDL_GetTicks(), 0, exit};
++	_sparks[_nextSpark] = {point, SDL_GetTicks(), 0, type};
 +	_nextSpark = (_nextSpark + 1) % MaxSparks;
 +	invalidate();
 +	return true;
@@ -222,17 +271,34 @@ index 3665cd1..32a3b22 100644
   * Handles mouse presses on the map.
   * @param action Pointer to an action.
 diff --git a/src/Battlescape/Map.h b/src/Battlescape/Map.h
-index 0fdf2ca..76e8d49 100644
+index 0fdf2ca..c7be77d 100644
 --- a/src/Battlescape/Map.h
 +++ b/src/Battlescape/Map.h
-@@ -71,6 +71,14 @@ private:
+@@ -59,6 +59,8 @@ struct UnitWalkingOffset
+  */
+ class Map : public InteractiveSurface
+ {
++public:
++	enum class SparkType { Entry, Exit, Breach, Puncture };
+ private:
+ 	static const int SCROLL_INTERVAL = 15;
+ 	static const int FADE_INTERVAL = 23;
+@@ -71,6 +73,22 @@ private:
  	bool _nightVisionOn;
  	int _debugVisionMode;
  	int _nvColor;
 +	// Short flashes never enter the explosion queue or move the camera.
-+	static constexpr int SparkFrames = 4;
 +	static constexpr Uint32 SparkFrameMs = 32;
-+	struct Spark { Position point; Uint32 start = 0; int frame = SparkFrames; bool exit = false; };
++	struct Spark
++	{
++		Position point;
++		Uint32 start = 0;
++		static constexpr int PunctureFrames = 6;
++		int frame = PunctureFrames; // inactive until the first contact
++		SparkType type = SparkType::Entry;
++		int duration() const { return type == SparkType::Puncture ? PunctureFrames : 4; }
++		bool active() const { return frame < duration(); }
++	};
 +	static constexpr int MaxSparks = 16;
 +	Spark _sparks[MaxSparks];
 +	int _nextSpark = 0;
@@ -240,12 +306,12 @@ index 0fdf2ca..76e8d49 100644
  	Game *_game;
  	SavedBattleGame *_save;
  	bool _isTFTD;
-@@ -165,6 +173,8 @@ public:
+@@ -165,6 +183,8 @@ public:
  	bool isCtrlPressed() const { return _isCtrlPressed; }
  	/// Add new vapor particle.
  	void addVaporParticle(Position pos, Particle particle);
 +	/// Queue a visible entry or exit flash. Returns false outside squad sight.
-+	bool addPiercingSpark(Position point, bool exit);
++	bool addPiercingSpark(Position point, SparkType type);
  	/// Get all vapor for tile.
  	Collections::Range<const Particle*> getVaporParticle(const Tile* tile, int topLayer) const;
  	/// Gets explosion set.
@@ -408,10 +474,10 @@ index a263ca2..07bbcf6 100644
  	SavedBattleGame *_save;
  	BattleAction _action;
 diff --git a/src/Battlescape/ProjectileFlyBState.cpp b/src/Battlescape/ProjectileFlyBState.cpp
-index 529b7f2..4d9ca46 100644
+index 529b7f2..c468e3d 100644
 --- a/src/Battlescape/ProjectileFlyBState.cpp
 +++ b/src/Battlescape/ProjectileFlyBState.cpp
-@@ -410,6 +410,83 @@ void ProjectileFlyBState::init()
+@@ -410,6 +410,87 @@ void ProjectileFlyBState::init()
  	}
  }
  
@@ -426,14 +492,18 @@ index 529b7f2..4d9ca46 100644
 +	const int base = source->getPowerBonus(attack);
 +	power = base - source->getPowerRangeReduction(range);
 +	const Position entry = round.getPosition();
++	const bool wall = impact == V_WESTWALL || impact == V_NORTHWALL;
 +	if (!round.piercing->resolve(round, impact, attack, base, power, blast))
 +		return false;
 +
 +	auto *map = _parent->getMap();
-+	const bool visible = map->addPiercingSpark(entry, false);
++	auto flash = Map::SparkType::Entry;
++	if (wall)
++		flash = round.piercing->keptWall() ? Map::SparkType::Puncture : Map::SparkType::Breach;
++	const bool visible = map->addPiercingSpark(entry, flash);
 +	const Position exit = round.piercing->exitPoint();
 +	if (exit != TileEngine::invalid)
-+		map->addPiercingSpark(exit, true);
++		map->addPiercingSpark(exit, Map::SparkType::Exit);
 +
 +	// Never play a blast for a puncture. Single rounds use at most one
 +	// quiet sample. Pellet groups have their own shared volume budget.
@@ -495,7 +565,7 @@ index 529b7f2..4d9ca46 100644
  /**
   * Tries to create a projectile sprite and add it to the map,
   * calculating its trajectory.
-@@ -449,6 +526,10 @@ bool ProjectileFlyBState::createNewProjectile()
+@@ -449,6 +530,10 @@ bool ProjectileFlyBState::createNewProjectile()
  
  	// create a new projectile
  	Projectile *projectile = new Projectile(_parent->getMod(), _parent->getSave(), _action, _origin, _targetVoxel, _ammo);
@@ -506,7 +576,7 @@ index 529b7f2..4d9ca46 100644
  
  	// add the projectile on the map
  	_parent->getMap()->setProjectile(projectile);
-@@ -698,6 +779,18 @@ void ProjectileFlyBState::think()
+@@ -698,6 +783,18 @@ void ProjectileFlyBState::think()
  					}
  				}
  			}
@@ -525,7 +595,7 @@ index 529b7f2..4d9ca46 100644
  			else if (_action.type == BA_LAUNCH && _action.waypoints.size() > 1 && _projectileImpact == V_EMPTY)
  			{
  				_origin = _action.waypoints.front();
-@@ -705,6 +798,8 @@ void ProjectileFlyBState::think()
+@@ -705,6 +802,8 @@ void ProjectileFlyBState::think()
  				_action.target = _action.waypoints.front();
  				// launch the next projectile in the waypoint cascade
  				ProjectileFlyBState *nextWaypoint = new ProjectileFlyBState(_parent, _action, _origin, _range + _parent->getMap()->getProjectile()->getDistance());
@@ -569,10 +639,10 @@ index 067c7b3..f546d11 100644
  	Position _origin, _targetVoxel, _originVoxel;
 diff --git a/src/Battlescape/ProjectilePenetration.cpp b/src/Battlescape/ProjectilePenetration.cpp
 new file mode 100644
-index 0000000..e689582
+index 0000000..63f4ae7
 --- /dev/null
 +++ b/src/Battlescape/ProjectilePenetration.cpp
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,239 @@
 +// OXCEjuice, GPL-3.0-or-later. Inspired by pWWWa's projectile piercing.
 +#include "ProjectilePenetration.h"
 +#include "Projectile.h"
@@ -655,6 +725,8 @@ index 0000000..e689582
 +	beginLeg(_single, p._trajectory.size() - 1);
 +	auto &old = p._trajectory;
 +	std::vector<Position> path;
++	// The retrace has to cover the existing prefix and at least one new step.
++	path.reserve(old.size() + Position::TileXY);
 +	const int next = _curvature
 +		? engine->calculateParabolaVoxel(_origin, _target, true, &path, p._action.actor, _curvature, Position(), this)
 +		: engine->calculateLineVoxel(old.front(), p._targetVoxel, true, &path, p._action.actor, nullptr, false, this);
@@ -686,12 +758,19 @@ index 0000000..e689582
 +	}
 +	old.swap(path);
 +	p._position = common - 1;
-+	p._distanceMax = 0;
-+	for (size_t i = 0; i < old.size(); ++i)
++	// Straight pellets schedule contacts by squared distance. Only vapour
++	// scripts need the length of the untravelled part of the new leg.
++	if (_single || _curvature || p._vaporColor != -1)
 +	{
-+		p._distanceMax += TileEngine::trajectoryStepSize(old, i);
-+		if (i == p._position)
-+			p._distance = p._distanceMax;
++		p._distance = 0;
++		for (size_t i = 1; i < common; ++i)
++			p._distance += TileEngine::trajectoryStepSize(old, i);
++		if (p._vaporColor != -1)
++		{
++			p._distanceMax = p._distance;
++			for (size_t i = common; i < old.size(); ++i)
++				p._distanceMax += TileEngine::trajectoryStepSize(old, i);
++		}
 +	}
 +	impact = next;
 +	return true;
@@ -754,7 +833,11 @@ index 0000000..e689582
 +		const auto *part = tile->getMapData(static_cast<TilePart>(impact));
 +		if (!part || part->getArmor() >= 255 || part->isGravLift())
 +			return false;
-+		cost = type->ToTile > 0 ? part->getArmor() / double(type->ToTile) : _remaining;
++		// Divide at the ruleset's float precision before rounding up. Widening
++		// 0.7f first turns a seven-armour panel into an eleven-point charge.
++		cost = _remaining;
++		if (type->ToTile > 0)
++			cost = part->getArmor() / type->ToTile;
 +		if (blast && std::ceil(cost) >= _remaining)
 +			return false;
 +		// A puncture pays the usual terrain cost and must pass OXCE's tile
@@ -801,10 +884,10 @@ index 0000000..e689582
 +}
 diff --git a/src/Battlescape/ProjectilePenetration.h b/src/Battlescape/ProjectilePenetration.h
 new file mode 100644
-index 0000000..2505280
+index 0000000..f6a2e11
 --- /dev/null
 +++ b/src/Battlescape/ProjectilePenetration.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,67 @@
 +#pragma once
 +// OXCEjuice, GPL-3.0-or-later. Piercing concept and original rules by pWWWa.
 +#include <vector>
@@ -847,6 +930,7 @@ index 0000000..2505280
 +	/// Skipping affects presentation only. Every new leg still resolves its contact.
 +	void skipFlight() { _skipFlight = true; }
 +	bool skipping() const { return _skipFlight; }
++	bool keptWall() const { return _wallTile != nullptr; }
 +	Position exitPoint() const { return _exit; }
 +	bool started() const { return _contacts != 0; }
 +	/// For single rounds the flight cursor also drives collision checks.
@@ -854,7 +938,7 @@ index 0000000..2505280
 +	bool alreadyPassed(size_t step) const { return step < _passed; }
 +	void recordCorner(size_t step, Position point)
 +	{
-+		if (_single)
++		if (_single && !alreadyPassed(step))
 +			_corners.push_back({step, point});
 +	}
 +	void checkStep(Projectile &round);
@@ -1267,7 +1351,7 @@ index ecc040f..7014ccf 100644
  	UnitSide getFatalShotSide() const;
  	/// Get information on the unit's fatal shot's body part.
 diff --git a/src/Savegame/SavedBattleGame.cpp b/src/Savegame/SavedBattleGame.cpp
-index 240b22a..03af9e2 100644
+index 240b22a..ec1fb25 100644
 --- a/src/Savegame/SavedBattleGame.cpp
 +++ b/src/Savegame/SavedBattleGame.cpp
 @@ -140,6 +140,7 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
@@ -1311,7 +1395,7 @@ index 240b22a..03af9e2 100644
  	writer.write("nodes", _nodes,
  		[](YAML::YamlNodeWriter& w, Node* n)
  		{ n->save(w.write()); });
-@@ -621,6 +641,32 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
+@@ -621,6 +641,36 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
  	_scriptValues.save(writer, _rule->getScriptGlobal());
  }
  
@@ -1320,9 +1404,13 @@ index 240b22a..03af9e2 100644
 +{
 +	auto &marks = _wallMarks[getTileIndex(voxel.toTile()) * O_MAX + face];
 +	const auto mark = std::make_pair(voxel, beam);
-+	if (std::find(marks.begin(), marks.end(), mark) != marks.end())
++	// One rim per voxel. A fresh strike replaces its style and renews its age.
++	if (!marks.empty() && marks.back() == mark)
 +		return;
-+	if (marks.size() >= 16) // keep even sustained fire bounded
++	auto prior = std::find_if(marks.begin(), marks.end(), [&](const auto &m) { return m.first == voxel; });
++	if (prior != marks.end())
++		marks.erase(prior);
++	else if (marks.size() >= 16) // keep even sustained fire bounded
 +		marks.erase(marks.begin());
 +	marks.push_back(mark);
 +}
@@ -1344,7 +1432,7 @@ index 240b22a..03af9e2 100644
  /**
   * Initializes the array of tiles and creates a pathfinding object.
   * @param mapsize_x
-@@ -647,6 +693,7 @@ void SavedBattleGame::initMap(int mapsize_x, int mapsize_y, int mapsize_z, bool
+@@ -647,6 +697,7 @@ void SavedBattleGame::initMap(int mapsize_x, int mapsize_y, int mapsize_z, bool
  	_mapsize_y = mapsize_y;
  	_mapsize_z = mapsize_z;
  

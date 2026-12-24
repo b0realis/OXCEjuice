@@ -179,8 +179,9 @@ int main(int argc, char **argv) try
 		battle->getUnits()->push_back(unit);
 		return unit;
 	};
-	const bool retained = scene == "exit" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
+	const bool retained = scene == "exit" || scene == "fractional" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
 	const bool feedback = scene == "sparks" || scene == "hidden";
+	const bool aimAtWall = scene == "aimWall" || scene == "forceWall";
 	const bool replace = scene == "replace";
 	const bool twoWalls = scene == "bothSides" || scene == "breach";
 	const bool insert = scene == "insert" || scene == "insertArc" || scene == "behind" || twoWalls;
@@ -273,7 +274,7 @@ int main(int argc, char **argv) try
 	{
 		barrier = placeWall(battle, start, end, wall, retained);
 		const bool solid = replace || insert || scene == "solid" || scene == "lob";
-		if (scene == "plates" || retained || scene == "objective" || feedback || solid || scene == "guided")
+		if (scene == "plates" || retained || scene == "objective" || feedback || solid || aimAtWall || scene == "guided")
 		{
 			int id, set;
 			wall->getMapData(&id, &set, O_WESTWALL);
@@ -286,7 +287,7 @@ int main(int argc, char **argv) try
 				fuel.setBlockValue(0, 1, 10, 0, 0, 0);
 				fuel.setTUCosts(255, 255, 255);
 			}
-			fuel.setArmor(solid && scene != "breach" ? 255 : 10);
+			fuel.setArmor(solid && scene != "breach" ? 255 : (scene == "fractional" ? 7 : 10));
 			for (int height = 0; height < 12; ++height)
 				fuel.setLoftID(barrier->getLoftID(7), height);
 			fuel.setDieMCD(0);
@@ -302,7 +303,7 @@ int main(int argc, char **argv) try
 				wallId = id;
 				wallSet = set;
 			}
-			if (!solid)
+			if (!solid && !aimAtWall)
 				secondary->setMapData(barrier, id, set, O_WESTWALL);
 		}
 		if (insert)
@@ -326,7 +327,7 @@ int main(int argc, char **argv) try
 			secondary->setMapData(barrier, id, set, O_WESTWALL);
 		}
 		Options::forceFire = true;
-		testGame.setCtrlPressedFlag(true);
+		testGame.setCtrlPressedFlag(scene != "aimWall");
 	}
 
 	// A neighbour outside the tight line of fire distinguishes actual splash
@@ -426,6 +427,8 @@ int main(int argc, char **argv) try
 		action.weapon = &rifle;
 		action.type = burst ? BA_AUTOSHOT : BA_SNAPSHOT;
 		action.target = drums.empty() ? end : drums.front()->getPosition();
+		if (aimAtWall)
+			action.target = wall->getPosition();
 		if (line && scene != "arc")
 		{
 			Options::forceFire = true;
@@ -478,6 +481,7 @@ int main(int argc, char **argv) try
 		}
 		const bool missed = !battle->getTile(last);
 		int ticks = 0, frames = 0, blasts = 0;
+		int impactTicks = 0;
 		bool placed = false;
 		if (insert || scene == "fall")
 			require(last == end, "expected a clear shot before adding cover");
@@ -533,6 +537,16 @@ int main(int argc, char **argv) try
 					queue->getStates().front()->cancel();
 			}
 			queue->handleState();
+			if (scene == "impactClock" && map->getProjectile() && !map->getExplosions()->empty())
+			{
+				// The rifle hit advances every 50 ms. At 16 ms per flight tick
+				// the first three transitions are on ticks 4, 7 and 10 after contact.
+				const auto *hit = map->getExplosions()->front();
+				if (impactTicks <= 10)
+					require(hit->getCurrentFrame() == clip->getHitAnimation() + impactTicks * 16 / 50,
+					        "wrong in-flight impact cadence");
+				++impactTicks;
+			}
 #ifdef OXCE_PROJECTILE_PIERCING
 			if (feedback && !checked && wall->getMapData(O_WESTWALL) != barrier)
 			{
@@ -549,10 +563,16 @@ int main(int argc, char **argv) try
 					map->getCamera()->convertVoxelToScreen(point, &pixel);
 					require((map->getPixel(pixel.x, pixel.y) == Palette::blockOffset(1) + 1)
 					        == (scene == "sparks"), "incorrect piercing flash visibility");
+					if (point == entry)
+						require((map->getPixel(pixel.x - 2, pixel.y - 2) == Palette::blockOffset(1) + 1)
+						        == (scene == "sparks"), "incorrect breach debris visibility");
 				}
 			}
 #endif
 			collapsed |= target->getStatus() == STATUS_COLLAPSING;
+			if (aimAtWall && flying && !map->getProjectile())
+				require(map->getExplosions()->size() == size_t(clip->getShotgunPellets()),
+				        "lost pellets on a wall shot");
 			// Fast-forwarded shells expose all impact sprites before their first animation tick.
 			if (flying && !map->getProjectile() && countBlasts)
 			{
@@ -577,6 +597,8 @@ int main(int argc, char **argv) try
 		if (timed)
 			std::cout << "shot_ns " << std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count() << '\n';
 		require(!map->getProjectile() && map->getExplosions()->empty(), "orphaned shot");
+		if (scene == "impactClock")
+			require(impactTicks > 10, "missing in-flight animation");
 		if (scene == "exit" && !skip)
 			require(checked, "pellet disappeared before emerging from the second wall");
 		if (feedback)
@@ -613,7 +635,7 @@ int main(int argc, char **argv) try
 				require(battle->getPathfinding()->isBlockedDirection(actor, before, 2), "puncture opened movement");
 				require(battle->getTileEngine()->horizontalBlockage(before, panel, DT_NONE) > 0, "puncture opened sight");
 				const auto *marks = battle->getWallMarks(pos, O_WESTWALL);
-				const bool paid = scene == "exit" || scene == "kept" || (scene == "keptOnce" && panel == wall);
+				const bool paid = scene == "exit" || scene == "fractional" || scene == "kept" || (scene == "keptOnce" && panel == wall);
 				require(bool(marks) == paid, "wrong pierced wall count");
 				if (marks)
 				{
@@ -652,8 +674,8 @@ int main(int argc, char **argv) try
 #ifdef OXCE_PROJECTILE_PIERCING
 	if (scene == "kept" && !timed)
 	{
-		// Let the last 128 ms flash expire before sampling the permanent mark.
-		SDL_Delay(150);
+		// Let the last 192 ms flash expire before sampling the permanent mark.
+		SDL_Delay(220);
 		map->think();
 		const Position pos = wall->getPosition();
 		const auto marks = *battle->getWallMarks(pos, O_WESTWALL);
@@ -682,6 +704,23 @@ int main(int argc, char **argv) try
 		for (const auto &mark : marks)
 			battle->markWall(mark.first, O_WESTWALL, mark.second);
 
+		// Only the latest strike at a voxel should colour its rim.
+		battle->markWall(voxel, O_WESTWALL, !marks.front().second);
+		const auto *changed = battle->getWallMarks(pos, O_WESTWALL);
+		require(changed->size() == marks.size() && changed->back().second != marks.front().second,
+			"beam and bullet marks stacked at one voxel");
+		for (const auto &mark : marks)
+			battle->markWall(mark.first, O_WESTWALL, mark.second);
+
+		// A puncture lights the wall immediately, then visibility changes
+		// must hide even an active flash without waiting for its next tick.
+		require(map->addPiercingSpark(voxel, Map::SparkType::Puncture), "missing visible puncture");
+		auto flash = sample();
+		require(flash.first == Palette::blockOffset(1) && flash.second == flash.first, "missing gold flash");
+		wall->setVisible(-1);
+		require(!map->addPiercingSpark(voxel, Map::SparkType::Puncture) && sample() == hidden,
+			"puncture visible through fog");
+
 		// Stale save entries must not attach to a future wall or to the floor.
 		require(!wall->getMapData(O_NORTHWALL), "unexpected north wall");
 		battle->markWall(voxel, O_NORTHWALL, false);
@@ -705,12 +744,53 @@ int main(int argc, char **argv) try
 		const auto *north = restored.getWallMarks(pos, O_NORTHWALL);
 		require(north && north->size() == 16 && north->front().first.z == pos.z * 24 + 4,
 			"marks are unbounded or duplicate");
+		restored.markWall(pos.toVoxel() + Position(8, 0, 4), O_NORTHWALL, false);
+		restored.markWall(pos.toVoxel() + Position(8, 0, 20), O_NORTHWALL, false);
+		require(north->size() == 16 && (*north)[14].first.z == pos.z * 24 + 4,
+			"a recent strike was evicted before an older mark");
 		restored.getTile(pos)->destroy(O_WESTWALL, TILE);
 		require(restored.getWallMarks(pos, O_NORTHWALL), "other face lost its marks");
 		require(!restored.getWallMarks(pos, O_WESTWALL), "mark survived demolition");
 		require(restored.getWallMarks(secondary->getPosition(), O_WESTWALL), "other wall lost its marks");
 	}
 #endif
+	if (scene == "impactVisibility")
+	{
+		// Isolate two simultaneous hit sprites from the pellet spread. A visible
+		// hit must not reveal the other one, even on previously explored ground.
+		auto *seen = battle->getTile(start + Position(4, 0, 0));
+		auto *other = battle->getTile(start + Position(7, 0, 0));
+		seen->setVisible(1 - seen->getVisible());
+		other->setVisible(-other->getVisible());
+		const Position center(8, 8, 10);
+		Explosion first(seen->getPosition().toVoxel() + center, 26);
+		Explosion second(other->getPosition().toVoxel() + center, 26);
+		auto *hits = map->getExplosions();
+		map->getCamera()->centerOnPosition(other->getPosition());
+		auto sample = [&]()
+		{
+			map->invalidate();
+			map->draw();
+			Position at;
+			map->getCamera()->convertVoxelToScreen(second.getPosition(), &at);
+			std::vector<Uint8> pixels;
+			for (int y = at.y - 15; y < at.y + 17; ++y)
+				for (int x = at.x - 15; x < at.x + 17; ++x)
+					pixels.push_back(map->getPixel(x, y));
+			return pixels;
+		};
+		hits->push_back(&first);
+		const auto fog = sample();
+		hits->push_back(&second);
+		const auto hidden = sample();
+		other->setVisible(1);
+		const auto visible = sample();
+		hits->pop_back();
+		const auto clear = sample();
+		hits->pop_back();
+		require(visible != clear, "visible impact missing");
+		require(hidden == fog, "another impact revealed a hit in fog");
+	}
 	return 0;
 }
 catch (const std::exception &error)
