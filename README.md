@@ -1,18 +1,20 @@
 # OXCEjuice
 
-**Shotguns and piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom) 8.7.1** · Linux Test 6 · Experimental
+**Shotguns and piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom) 8.7.1** · Linux Test 7 · Experimental
 
-[**Download Test 6**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.6) · [Play the demos](#try-it) · [For modders](#for-modders) · [Build from source](INSTALL.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
+[**Download Test 7**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.7) · [Play the demos](#try-it) · [For modders](#for-modders) · [Build from source](INSTALL.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
 
 A shell can scatter buckshot, carry a handful of explosive pellets or punch through cover. Each pellet follows its own path. You decide which ones can explode, spawn something or keep going after a hit.
 
-**New in Test 6** · [Watch Case 5](#5-piercing-ap-with-a-chance-to-break-walls) or try **Wall break test** with a UFO rifle. The new `pierceWallBreakChance` gives each eligible hit a chance to open a gap. It defaults to `0`. Wall strikes are easier to see, overlapping impacts keep their own timing and a rounding fix makes thin cover cost the right amount of power.
+**New in Test 7** · A gold ring opens around the point of impact. Sparks follow the round through the wall. A panel that holds keeps a bullet hole or beam scorch. A panel that breaks throws chips through the gap. Nearby pellets share a flash, while each hit still resolves independently. No ruleset changes are needed.
 
 <a name="four-shots-with-the-ufo-rifle"></a>
 
 ## Five replays with the UFO rifle
 
 The first two cases show [shotgun pellets](shotgun.patch) in flight. The last three show [piercing](piercing.patch) through brickwork. Compare a clean breach, an intact wall and a burst that does both.
+
+[Watch Cases 3–5 at capture speed with a close-up of both walls (MP4)](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-cases-3-4-5.mp4). The individual replays below slow down the impacts.
 
 ### 1. Classic shotgun · Oxce3D style
 
@@ -69,7 +71,7 @@ items:
 </picture>
 </p>
 
-One armour-piercing (AP) round knocks chips from both walls and costs the Sectoid **19 HP**. The next shot has a clear path. With `pierceKeepWalls: false`, the usual terrain damage rules decide which panels break.
+One armour-piercing (AP) round opens two gaps and costs the Sectoid **19 HP**. Watch the brick chips fall as the round flies on. The next shot has a clear path. With `pierceKeepWalls: false`, the usual terrain damage rules decide which panels break.
 
 [MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-breach.mp4) · [Still frame](pictures/ap-breach.png) · [Config (.rul)](examples/ap-breach.rul)
 
@@ -94,7 +96,7 @@ items:
 </picture>
 </p>
 
-Watch for a **gold flash** where the round enters each wall, then a smaller spray on the far side. Same shot, same **19 HP** lost. Only `pierceKeepWalls` changed. The marks stay on the brickwork, but both panels still block sight and movement. The next round has to pierce them again.
+Watch the **gold ring** open around each bullet hole. A spray of sparks follows the round out the other side. Same shot, same **19 HP** lost. Only `pierceKeepWalls` changed. The marks stay on the brickwork, and both panels still block sight and movement. The next round has to pierce them again.
 
 [MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-puncture.mp4) · [Still frame](pictures/ap-puncture.png) · [Config (.rul)](examples/ap-puncture.rul)
 
@@ -134,7 +136,7 @@ items:
 
 [Watch the burst (MP4)](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-break-chance.mp4) · [Still frame](pictures/ap-break-chance.png) · [Rifle and clip (.rul)](examples/ap-break-chance.rul)
 
-**Try it in Test 6.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
+**Try it in Test 7.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
 
 #### Wall break rifle configuration
 
@@ -176,7 +178,7 @@ Omitted fields inherit from the parent rule. Set the chance to `0` to cancel an 
 
 ## Try it
 
-Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.tar.gz). Both contain the full Linux x86-64 build of OXCE with both patches. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
+Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-linux-x86_64.tar.gz). Both contain the full Linux x86-64 build of OXCE with both patches. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
 
 1. Make the AppImage executable and launch it, or unpack the archive and run `play.sh`. The launcher looks for the original game in common OpenXcom and Steam locations.
 2. In **UFO → Mods**, enable **one** demo and apply. All four change the rifle clip. They start disabled.
@@ -193,7 +195,7 @@ Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/
 
 ### Test profile
 
-Test 6 uses `~/.local/share/oxcejuice/8.7.1-test6/` or `$XDG_DATA_HOME/oxcejuice/8.7.1-test6/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
+Test 7 uses `~/.local/share/oxcejuice/8.7.1-test7/` or `$XDG_DATA_HOME/oxcejuice/8.7.1-test7/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
 
 ## For modders
 

@@ -29,6 +29,10 @@ single kinetic rounds and beams. The combined build ran both again and repeated
 them with three pellets. All 192 pairs matched, including damage, flight ticks
 and the final combat RNG state.
 
+We repeated the same 192 comparisons for the new wall effects against the
+previous piercing build. Damage, TU, XP, flight ticks and combat RNG matched
+again. The pixel checks below exercise the differences in the rendered map.
+
 ## Build four clean configurations
 
 Run the following from the OXCEjuice directory on macOS or Linux. Change the first two
@@ -96,7 +100,8 @@ damage through two 10-armour barriers and a line of two targets.
 | Special pellet eligibility | Zero special pellets bypass wall preservation and its chance roll. One special can cross two walls while two ordinary pellets stop. The shotgun-only build ignores the field. |
 | Two 7-armour panels with `ToTile: 0.7` | Each costs 10. A 40-power round deals 19 damage past both, with or without skipping. Widening the multiplier before division used to charge 11 per panel. |
 | Insufficient budget or failed terrain roll | Mark only walls the projectile actually crossed. Mission objectives still take normal damage. |
-| Wall pixels before and after the flash | Check visible breach chips, puncture highlights, immediate fog changes, chipped or charred rims, redraw, save and reload, replacing a mark, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
+| Wall pixels before and after the flash | Check breach chips, puncture highlights, immediate fog changes, chipped or charred rims, redraw, save and reload, replacing a mark, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
+| Two close punctures and an exit on the same tile | The second puncture shares the first flash. The exit still draws separately and sends its brightest spark in the projected direction of travel. |
 | Three special pellets, then one special with two weak ordinary pellets | Three hits versus one. Follow-through cannot share a puncture. |
 | Solid wall inserted after aiming | The stock rifle still deals 39 HP. Live checks stop the configured piercing round and the three-pellet group, including arcing shots and skipped playback. |
 | Wall behind the projectile, then walls on both sides | A rear wall alone leaves the original hits intact. It cannot mask a new obstacle ahead. |

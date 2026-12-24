@@ -72,7 +72,7 @@ index c112ccb..697f161 100644
  };
  
 diff --git a/src/Battlescape/Map.cpp b/src/Battlescape/Map.cpp
-index 3665cd1..e3a39a6 100644
+index 3665cd1..c15e788 100644
 --- a/src/Battlescape/Map.cpp
 +++ b/src/Battlescape/Map.cpp
 @@ -300,6 +300,22 @@ void Map::think()
@@ -127,12 +127,11 @@ index 3665cd1..e3a39a6 100644
  						// Draw object
  						tmpSurface = tile->getSprite(O_OBJECT);
  						if (tmpSurface)
-@@ -1834,9 +1832,142 @@ void Map::drawTerrain(Surface *surface)
+@@ -1834,9 +1832,182 @@ void Map::drawTerrain(Surface *surface)
  		}
  	}
  
-+	// The entry is a pinprick, the exit a small spray. Recheck sight on
-+	// redraw so a spark never gives away activity behind the fog of war.
++	// Recheck sight on redraw, even while a flash is fading.
 +	for (const auto &spark : _sparks)
 +	{
 +		if (!spark.active() || spark.point.toTile().z != _camera->getViewLevel())
@@ -142,71 +141,7 @@ index 3665cd1..e3a39a6 100644
 +			continue;
 +		Position pos;
 +		_camera->convertVoxelToScreen(spark.point, &pos);
-+		if (spark.type == SparkType::Puncture)
-+		{
-+			// A gold star breaks into chips and leaves the hole visible.
-+			// Stay in the same palette ramp even on the last fade step.
-+			const int age = spark.frame;
-+			const int gold = Palette::blockOffset(1) + age;
-+			auto dot = [&](int dx, int dy, int shade)
-+			{
-+				surface->setPixel(pos.x + dx, pos.y + dy, gold + shade);
-+			};
-+			if (age < 3)
-+				dot(0, 0, 0);
-+			for (int sign : {-1, 1})
-+			{
-+				if (age < 3)
-+				{
-+					for (int r = 1; r <= 4 - age; ++r)
-+					{
-+						dot(sign * r, 0, r - 1);
-+						dot(0, sign * r, r - 1);
-+					}
-+					dot(sign, sign, 1);
-+					dot(sign, -sign, 1);
-+				}
-+				const int reach = 2 + age;
-+				dot(sign * reach, sign * (reach - 1), age);
-+				dot(sign * (reach - 1), -sign * reach, age);
-+				if (age < 4)
-+				{
-+					dot(sign * reach, sign * reach, 4);
-+					dot(sign * reach, -sign * reach, 4);
-+				}
-+			}
-+			continue;
-+		}
-+		// A bright pinprick contracts to the mark. On the far side,
-+		// three flecks spread apart and fade into the original palette.
-+		const int age = spark.frame;
-+		const int hot = Palette::blockOffset(1) + 1 + age * 3;
-+		if (spark.type != SparkType::Exit || age == 0)
-+			surface->setPixel(pos.x, pos.y, hot);
-+		if (spark.type == SparkType::Exit)
-+		{
-+			const int reach = 1 + age;
-+			surface->setPixel(pos.x - reach, pos.y - 1 - age / 2, hot);
-+			surface->setPixel(pos.x + reach, pos.y - reach, hot + 1);
-+			surface->setPixel(pos.x + age, pos.y + reach, hot + 2);
-+		}
-+		else if (spark.type == SparkType::Breach)
-+		{
-+			// A broken panel throws chips out and down through the gap.
-+			const int spread = 2 + 2 * age;
-+			const int fall = age * (age - 1);
-+			for (int sign : {-1, 1})
-+			{
-+				surface->setPixel(pos.x + sign * spread, pos.y + fall - 2, hot);
-+				surface->setPixel(pos.x + sign * (spread - 1), pos.y + fall - 1, hot + 2);
-+				surface->setPixel(pos.x + sign * (age + 1), pos.y + fall + 2, hot + 3);
-+			}
-+		}
-+		else if (!age)
-+		{
-+			surface->setPixel(pos.x - 1, pos.y, hot + 3);
-+			surface->setPixel(pos.x, pos.y - 1, hot + 3);
-+		}
++		spark.draw(surface, pos);
 +	}
  	surface->unlock();
  }
@@ -256,12 +191,117 @@ index 3665cd1..e3a39a6 100644
 +	}
 +}
 +
-+bool Map::addPiercingSpark(Position point, SparkType type)
++void Map::Spark::draw(Surface *surface, Position pos) const
++{
++	// Use only the original yellow-to-brown palette ramp. No combat RNG.
++	auto dot = [&](int x, int y, int shade)
++	{
++		surface->setPixel(pos.x + x, pos.y + y, Palette::blockOffset(1) + shade);
++	};
++	if (type == SparkType::Entry)
++	{
++		// Keep unit and floor hits small.
++		dot(0, 0, 1 + frame * 3);
++		if (!frame)
++		{
++			dot(-1, 0, 4);
++			dot(0, -1, 4);
++		}
++		return;
++	}
++	// Hold the gold highlights for the first half, then cool to ochre.
++	constexpr int fade[WallFrames] = {0, 0, 0, 1, 3, 6};
++	const int shadeOffset = fade[frame];
++	if (type == SparkType::Exit)
++	{
++		// Rotate three short streaks into the outgoing shot's direction.
++		auto fleck = [&](int along, int across, int shade)
++		{
++			dot((along * dx - across * dy) / 8, (along * dy + across * dx) / 8, shadeOffset + shade);
++		};
++		const int reach = 2 + 2 * frame;
++		fleck(reach, 0, 0);
++		fleck(reach - 1, 0, 3);
++		fleck(reach - 2, -2 - frame, 4);
++		fleck(reach - 1, -2 - frame, 1);
++		fleck(1 + frame, 2 + frame, 0);
++		fleck(1 + frame, 1 + frame, 4);
++		if (!frame)
++			dot(0, 0, 1);
++		return;
++	}
++
++	// Rotate a quarter of the rim. Digits are palette shades, spaces let
++	// the wall show through as the hot centre opens into broken arcs.
++	static constexpr char rim[WallFrames][7][8] = {
++		{"0013", "013", "131", "3"},
++		{"0 013", "  02", "003", "12", "3"},
++		{"   01", "  502", "  21", " 01  2", "1    4"},
++		{"    20", "    10", "   41", "   2", " 02", "1"},
++		{"     2", "     01", "    20", "", " 4  1", " 01"},
++		{"", "      3", "      1", "", "    2", " 4", " 01"}
++	};
++	for (int y = 0; y < 7; ++y)
++	{
++		const char *row = rim[frame][y];
++		for (int x = 0; row[x]; ++x)
++		{
++			if (row[x] == ' ')
++				continue;
++			const int shade = shadeOffset + (row[x] - '0');
++			dot(x, y, shade);
++			dot(-y, x, shade);
++			dot(-x, -y, shade);
++			dot(y, -x, shade);
++		}
++	}
++	if (type == SparkType::Breach)
++	{
++		// A broken panel throws larger fragments in falling arcs.
++		const int spread = 2 + 2 * frame;
++		const int fall = frame * (frame - 1) / 2;
++		for (int side : {-1, 1})
++		{
++			const int y = fall - 2 + side * frame / 2;
++			dot(side * spread, y, shadeOffset + 1);
++			dot(side * (spread - 1), y + 1, shadeOffset + 4);
++			dot(side * spread, y + 1, shadeOffset + 9);
++			dot(side * (frame + 2), 3 + fall, shadeOffset + 1);
++			dot(side * (frame + 3), 3 + fall, shadeOffset + 5);
++			dot(side * (frame + 2), 4 + fall, shadeOffset + 8);
++		}
++		if (!frame)
++			dot(0, 0, 1);
++	}
++}
++
++bool Map::addPiercingSpark(Position point, SparkType type, Position travel)
 +{
 +	const auto *tile = _save->getTile(point.toTile());
 +	if (!tile || !tile->getVisible())
 +		return false;
-+	_sparks[_nextSpark] = {point, SDL_GetTicks(), 0, type};
++
++	// Cluster nearby pellet flashes without restarting their clocks. Never
++	// combine across tiles, where visibility can change independently.
++	const Uint32 now = SDL_GetTicks();
++	for (const auto &spark : _sparks)
++	{
++		if (spark.type == type && spark.active() && now - spark.start < 2 * SparkFrameMs
++			&& spark.point.toTile() == point.toTile() && Position::distanceSq(spark.point, point) <= 16)
++			return true;
++	}
++
++	auto &spark = _sparks[_nextSpark];
++	spark = {point, now, 0, type};
++	if (type == SparkType::Exit)
++	{
++		// Project the flight vector once using the map's 2:1 isometric axes.
++		const int x = 2 * (travel.x - travel.y);
++		const int y = travel.x + travel.y - 2 * travel.z;
++		const int length = std::max(std::abs(x), std::abs(y));
++		spark.dx = length ? 8 * x / length : 0;
++		spark.dy = length ? 8 * y / length : -8;
++	}
 +	_nextSpark = (_nextSpark + 1) % MaxSparks;
 +	invalidate();
 +	return true;
@@ -271,7 +311,7 @@ index 3665cd1..e3a39a6 100644
   * Handles mouse presses on the map.
   * @param action Pointer to an action.
 diff --git a/src/Battlescape/Map.h b/src/Battlescape/Map.h
-index 0fdf2ca..c7be77d 100644
+index 0fdf2ca..49dd874 100644
 --- a/src/Battlescape/Map.h
 +++ b/src/Battlescape/Map.h
 @@ -59,6 +59,8 @@ struct UnitWalkingOffset
@@ -283,7 +323,7 @@ index 0fdf2ca..c7be77d 100644
  private:
  	static const int SCROLL_INTERVAL = 15;
  	static const int FADE_INTERVAL = 23;
-@@ -71,6 +73,22 @@ private:
+@@ -71,6 +73,24 @@ private:
  	bool _nightVisionOn;
  	int _debugVisionMode;
  	int _nvColor;
@@ -293,10 +333,12 @@ index 0fdf2ca..c7be77d 100644
 +	{
 +		Position point;
 +		Uint32 start = 0;
-+		static constexpr int PunctureFrames = 6;
-+		int frame = PunctureFrames; // inactive until the first contact
++		static constexpr int WallFrames = 6;
++		int frame = WallFrames; // inactive until the first contact
 +		SparkType type = SparkType::Entry;
-+		int duration() const { return type == SparkType::Puncture ? PunctureFrames : 4; }
++		int dx = 0, dy = 0; // exit direction in eighths of a screen pixel
++		int duration() const { return type == SparkType::Entry ? 4 : WallFrames; }
++		void draw(Surface *surface, Position pos) const;
 +		bool active() const { return frame < duration(); }
 +	};
 +	static constexpr int MaxSparks = 16;
@@ -306,12 +348,12 @@ index 0fdf2ca..c7be77d 100644
  	Game *_game;
  	SavedBattleGame *_save;
  	bool _isTFTD;
-@@ -165,6 +183,8 @@ public:
+@@ -165,6 +185,8 @@ public:
  	bool isCtrlPressed() const { return _isCtrlPressed; }
  	/// Add new vapor particle.
  	void addVaporParticle(Position pos, Particle particle);
 +	/// Queue a visible entry or exit flash. Returns false outside squad sight.
-+	bool addPiercingSpark(Position point, SparkType type);
++	bool addPiercingSpark(Position point, SparkType type, Position travel = {});
  	/// Get all vapor for tile.
  	Collections::Range<const Particle*> getVaporParticle(const Tile* tile, int topLayer) const;
  	/// Gets explosion set.
@@ -474,7 +516,7 @@ index a263ca2..07bbcf6 100644
  	SavedBattleGame *_save;
  	BattleAction _action;
 diff --git a/src/Battlescape/ProjectileFlyBState.cpp b/src/Battlescape/ProjectileFlyBState.cpp
-index 529b7f2..c468e3d 100644
+index 529b7f2..d00696c 100644
 --- a/src/Battlescape/ProjectileFlyBState.cpp
 +++ b/src/Battlescape/ProjectileFlyBState.cpp
 @@ -410,6 +410,87 @@ void ProjectileFlyBState::init()
@@ -503,7 +545,7 @@ index 529b7f2..c468e3d 100644
 +	const bool visible = map->addPiercingSpark(entry, flash);
 +	const Position exit = round.piercing->exitPoint();
 +	if (exit != TileEngine::invalid)
-+		map->addPiercingSpark(exit, Map::SparkType::Exit);
++		map->addPiercingSpark(exit, Map::SparkType::Exit, round.getPosition(6) - entry);
 +
 +	// Never play a blast for a puncture. Single rounds use at most one
 +	// quiet sample. Pellet groups have their own shared volume budget.

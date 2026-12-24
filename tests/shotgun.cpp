@@ -720,8 +720,22 @@ int main(int argc, char **argv) try
 		// A puncture lights the wall immediately, then visibility changes
 		// must hide even an active flash without waiting for its next tick.
 		require(map->addPiercingSpark(voxel, Map::SparkType::Puncture), "missing visible puncture");
-		auto flash = sample();
-		require(flash.first == Palette::blockOffset(1) && flash.second == flash.first, "missing gold flash");
+		// A second pellet two voxels away would paint over the first
+		// core with its darker rim if the contacts were not clustered.
+		const Position nearby = voxel + Position(0, 0, voxel.z % Position::TileZ < 12 ? 2 : -2);
+		require(map->addPiercingSpark(nearby, Map::SparkType::Puncture), "lost clustered hit");
+		const auto flash = sample();
+		const auto gold = Palette::blockOffset(1);
+		require(flash.first == gold && flash.second == gold, "missing or doubled puncture flash");
+
+		// A shot travelling west and south projects straight left. The
+		// leading spark must brighten that side alone, even at the same hit.
+		require(map->addPiercingSpark(voxel, Map::SparkType::Exit, Position(-1, 1, 0)), "missing exit");
+		map->draw();
+		Position pixel;
+		map->getCamera()->convertVoxelToScreen(voxel, &pixel);
+		require(map->getPixel(pixel.x - 2, pixel.y) == gold && map->getPixel(pixel.x + 2, pixel.y) != gold,
+			"exit spray did not follow the shot");
 		wall->setVisible(-1);
 		require(!map->addPiercingSpark(voxel, Map::SparkType::Puncture) && sample() == hidden,
 			"puncture visible through fog");

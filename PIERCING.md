@@ -34,22 +34,27 @@ keeps its normal damage at range. Use `0` to switch piercing off again.
 
 ## What to look for
 
-A successful crossing produces a brief yellow spark at entry and a small spray
-at the first clear voxel beyond the obstacle. Each spark requires squad sight
-and appears on the displayed level. If a second target touches the first,
-there may be no clear space for an exit mark.
+A round that passes through a wall leaves a [brief gold ring](pictures/ap-puncture-detail.gif)
+at the point of entry. When the wall holds, the ring opens around a bullet hole
+or a beam scorch. When the panel breaks, chips fall through the new gap.
+Hits on units and floors keep a smaller entry flash.
+
+Sparks follow the shot from the first clear voxel beyond the obstacle. If two
+targets touch, there may be no room for an exit spray. Entry and exit each
+require squad sight on the displayed level, even while the sparks fade.
 
 A single round plays at most one quiet copy of its impact sample across
 all its crossings. It uses the first configured sound, so it never draws
 a combat random number. In mono, single rounds keep only the usual final
 sound because stock OXCE cannot attenuate that extra sample. Pellet groups
 use their existing [sound limits](README.md#shotgun-rules-for-modders).
-A broken panel throws chips through the gap. A wall left standing shows
-a [gold flash that contracts to the mark](pictures/ap-puncture-detail.gif).
-The puncture lasts six 32 ms frames (192 ms). Other sparks last four
-(128 ms). They start at contact, stay out of the explosion queue and
-leave the camera alone. A round that pierces a wall keeps moving in the same frame.
-At high speed it can cross several walls in one frame, paying for each.
+
+Wall impacts and exit sprays last six 32 ms frames (192 ms). Small entry
+flashes last four (128 ms). Within a tile, matching effects up to four voxels
+apart share one flash when they arrive less than 64 ms apart. Every pellet
+still resolves its own hit. These effects use no combat random numbers,
+stay out of the explosion queue and leave the camera alone. A fast round
+can cross several walls in one frame, paying for each.
 
 Piercing rounds check new obstacles as they travel, including the side
 voxels OXCE tests at diagonal corners. Skipping flight still checks the
