@@ -23,8 +23,9 @@ A shell can scatter buckshot, carry a handful of explosive pellets or punch thro
 
 **Try it in Test 6.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
 
-<details>
-<summary>Rifle rules, wall settings and the odds over several shots</summary>
+### Wall break rifle configuration
+
+These are the exact UFO rifle and clip rules used in the replay. Each round in the burst gets its own chance at each wall. For normal rifle accuracy and damage rolls, omit `accuracyAuto` and `RandomType`.
 
 ```yaml
 # UFO rifle demonstration. Use this file on its own with the piercing patch.
@@ -43,6 +44,9 @@ items:
 ```
 
 The rifle rolls **once per eligible wall contact**. It has a 20% chance to try breaking the panel with normal OXCE terrain damage. The other 80% of the time it tries to punch through and leave a mark. Both outcomes require enough power to overcome the armour. A round hitting two panels gets a separate roll at each.
+
+<details>
+<summary>Wall settings and the odds over several shots</summary>
 
 The replay shows one possible outcome. The wall never loses armour from a puncture. If every hit can break the same panel, the chance of a breach by the third hit is **48.8%**, by the fifth **67.2%** and by the tenth **89.3%**. Each new attempt still has the same 20% chance.
 
@@ -88,7 +92,7 @@ Test 6 uses `~/.local/share/oxcejuice/8.7.1-test6/` or `$XDG_DATA_HOME/oxcejuice
 | A shell with one HE charge | [Five HE pellets](examples/explosive-shot.rul) | Set `shotgunSpecialPellets: 1`. The other four deal direct damage. |
 | A round that opens cover | [AP breach](examples/ap-breach.rul) | Set `pierceType: 1` and let normal terrain damage decide what breaks. |
 | A beam that leaves scorch marks | [Intact walls](examples/ap-puncture.rul) | Switch `pierceType` to `2`. Keep `pierceKeepWalls: true`. |
-| A rifle that sometimes breaches | [Wall break](examples/ap-break-chance.rul) | Compare `pierceWallBreakChance` at `0`, `20` and `100` on the same panel. |
+| A rifle that sometimes breaches | [Rifle configuration](#wall-break-rifle-configuration) · [File](examples/ap-break-chance.rul) | Compare `pierceWallBreakChance` at `0`, `20` and `100` on the same panel. |
 
 **Adapt it to your mod.** Use the ammo ID in place of `STR_RIFLE_CLIP`. A self-powered weapon takes the ammo fields itself. Put `shotgunChoke` on the weapon. The wall demo raises `accuracyAuto` and fixes the damage roll to isolate the chance setting. Leave those test overrides out to keep your weapon’s usual accuracy and damage rolls.
 
