@@ -63,7 +63,7 @@ I would review any change to cascading explosions separately.
 1. Is the all-special default acceptable for existing explosive mod ammo?
 2. Should the optional piercing work wait until the shotgun change settles?
 
-[Build and reverse the patches](INSTALL.md) · [Four replays and rules](README.md#four-shots-with-the-ufo-rifle) · [Combined examples](COMBINED.md) · [Reproduction and results](tests/README.md)
+[Build and reverse the patches](INSTALL.md) · [Five replays and rules](README.md#five-replays-with-the-ufo-rifle) · [Combined examples](COMBINED.md) · [Reproduction and results](tests/README.md)
 
 The four-build suite covers 796 OXCE launches. Separate tests with controlled
 ammo overrides in X-Piratez, The X-Com Files, 40K and Final Mod Pack exercise

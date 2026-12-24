@@ -6,115 +6,13 @@
 
 A shell can scatter buckshot, carry a handful of explosive pellets or punch through cover. Each pellet follows its own path. You decide which ones can explode, spawn something or keep going after a hit.
 
-**New in Test 6** · Try **Wall break test** with a UFO rifle. The new `pierceWallBreakChance` gives each eligible hit a chance to open a gap. It defaults to `0`. Wall strikes are easier to see, overlapping impacts keep their own timing and a rounding fix makes thin cover cost the right amount of power.
+**New in Test 6** · [Watch Case 5](#5-piercing-ap-with-a-chance-to-break-walls) or try **Wall break test** with a UFO rifle. The new `pierceWallBreakChance` gives each eligible hit a chance to open a gap. It defaults to `0`. Wall strikes are easier to see, overlapping impacts keep their own timing and a rounding fix makes thin cover cost the right amount of power.
 
-## Three rounds through two walls
+<a name="four-shots-with-the-ufo-rifle"></a>
 
-<p>
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/ap-break-chance.png">
-  <img src="pictures/ap-break-chance.gif" alt="A rifle burst hits a Reaper behind two brick walls. The first shot leaves both panels standing, the second opens the near wall and the third opens the far wall.">
-</picture>
-</p>
+## Five replays with the UFO rifle
 
-*One burst, three hits on the Reaper.* Watch the brickwork. The first round leaves two marks. The second knocks out the near panel. The third travels through that gap and breaks the far panel.
-
-[MP4 replay](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-break-chance.mp4) · [Still frame](pictures/ap-break-chance.png) · [Rifle and clip (.rul)](examples/ap-break-chance.rul)
-
-**Try it in Test 6.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
-
-### Wall break rifle configuration
-
-These are the exact UFO rifle and clip rules used in the replay. Each round in the burst gets its own chance at each wall. For normal rifle accuracy and damage rolls, omit `accuracyAuto` and `RandomType`.
-
-```yaml
-# UFO rifle demonstration. Use this file on its own with the piercing patch.
-items:
-  - type: STR_RIFLE
-    accuracyAuto: 500      # Tight group for the wall comparison. Omit for normal aim.
-  - type: STR_RIFLE_CLIP
-    damageType: 1          # AP
-    power: 40
-    pierceType: 1          # Kinetic. Each panel costs penetration power.
-    pierceKeepWalls: true
-    pierceWallBreakChance: 20  # Each eligible contact can try normal destruction.
-    damageAlter:
-      RandomType: 3        # Fixed damage isolates the chance roll.
-      ToTile: 1.0
-```
-
-The rifle rolls **once per eligible wall contact**. It has a 20% chance to try breaking the panel with normal OXCE terrain damage. The other 80% of the time it tries to punch through and leave a mark. Both outcomes require enough power to overcome the armour. A round hitting two panels gets a separate roll at each.
-
-<details>
-<summary>Wall settings and the odds over several shots</summary>
-
-The replay shows one possible outcome. The wall never loses armour from a puncture. If every hit can break the same panel, the chance of a breach by the third hit is **48.8%**, by the fifth **67.2%** and by the tenth **89.3%**. Each new attempt still has the same 20% chance.
-
-| Try this on ammo with piercing enabled | What happens at a qualifying wall |
-| --- | --- |
-| `pierceKeepWalls: false` (default) | OXCE handles terrain damage normally. The chance setting has no effect. |
-| `pierceKeepWalls: true`, chance omitted or `0` | Keep the wall intact on a successful crossing. A bullet chips it and a beam scorches it. |
-| `pierceKeepWalls: true`, chance `1`–`99` | Give each eligible contact a chance to break the panel. Try `20` for the rifle above or `60` for a heavy autocannon. |
-| `pierceKeepWalls: true`, chance `100` | Always try normal destruction on eligible contacts. A weak shot can still stop. |
-
-Omitted fields inherit from the parent rule. Set the chance to `0` to cancel an inherited value. [Eligible walls, damage checks and more examples](PIERCING.md#give-a-wall-a-chance-to-break)
-
-</details>
-
-## Try it
-
-Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.tar.gz). Both contain the full Linux x86-64 build of OXCE with both patches. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
-
-1. Make the AppImage executable and launch it, or unpack the archive and run `play.sh`. The launcher looks for the original game in common OpenXcom and Steam locations.
-2. In **UFO → Mods**, enable **one** demo and apply. All four change the rifle clip. They start disabled.
-3. Start **New Battle** with a rifle. Save before firing so you can replay the shot after editing the rules.
-
-### Bundled demos
-
-| Enable one | What to watch for |
-| --- | --- |
-| **[Wall break test](examples/ap-break-chance.rul)** | Fire through thin brick. A chipped panel still counts as cover. A missing panel leaves a clear path. |
-| **[Shotgun test](test-mod/ShotgunTest)** | Aim near the map edge. Other pellets can still hit if the aimed pellet flies off the map. |
-| **[Piercing test](PIERCING.md#try-it-in-ufo)** | Line up two targets. Check how much power the round has left after hitting the first. |
-| **[Combined test](test-mod/CombinedTest)** | Fire three AP penetrators and seven stun pellets at the same wall. Only the AP pellets can cross it. |
-
-### Test profile
-
-Test 6 uses `~/.local/share/oxcejuice/8.7.1-test6/` or `$XDG_DATA_HOME/oxcejuice/8.7.1-test6/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
-
-## For modders
-
-**Try a recipe.** In the [test profile](#test-profile), back up `mods/ShotgunTest/Ruleset/shotgun_test.rul` outside the mod. Replace the original file with **one** example from the table. Enable only **Shotgun test** and restart. The five files also ship in `usr/share/doc/oxcejuice/examples/` in the Linux archive.
-
-| I want to make… | Start with | First change to try |
-| --- | --- | --- |
-| Ordinary buckshot | [Seven pellets](examples/classic-buckshot.rul) | Keep `shotgunSpecialPellets: 0` and tune the power **per pellet**. |
-| A shell with one HE charge | [Five HE pellets](examples/explosive-shot.rul) | Set `shotgunSpecialPellets: 1`. The other four deal direct damage. |
-| A round that opens cover | [AP breach](examples/ap-breach.rul) | Set `pierceType: 1` and let normal terrain damage decide what breaks. |
-| A beam that leaves scorch marks | [Intact walls](examples/ap-puncture.rul) | Switch `pierceType` to `2`. Keep `pierceKeepWalls: true`. |
-| A rifle that sometimes breaches | [Rifle configuration](#wall-break-rifle-configuration) · [File](examples/ap-break-chance.rul) | Compare `pierceWallBreakChance` at `0`, `20` and `100` on the same panel. |
-
-**Adapt it to your mod.** Use the ammo ID in place of `STR_RIFLE_CLIP`. A self-powered weapon takes the ammo fields itself. Put `shotgunChoke` on the weapon. The wall demo raises `accuracyAuto` and fixes the damage roll to isolate the chance setting. Leave those test overrides out to keep your weapon’s usual accuracy and damage rolls.
-
-**Before porting an existing mod**, check explosive and spawning ammo. Unless a parent sets a different count, **all pellets are special**. Use `shotgunSpecialPellets: 1` for one payload plus direct hits, or `shotgunPellets: 1` for one projectile with no extras. Piercing and follow-through both default to off.
-
-[Pellet roles](#shotgun-rules-for-modders) · [Mixed payloads](#mixed-shell-example) · [Damage overrides](#optional-damage-for-ordinary-pellets) · [Sounds and effects](#sound-and-graphics) · [Spread and choke](#other-oxce-controls) · [Piercing rules](PIERCING.md#rules) · [Both patches](COMBINED.md)
-
-**Test one change at a time.** Compare an open lane with a thin wall, then replay at normal speed and with flight skipped. Check the target behind the wall as well as the wall itself. The Ufopaedia's **Stats for Nerds** view shows the loaded rules. Restore your backup or disable the demos before playing a campaign.
-
-<details>
-<summary>Why did my round stop at the wall?</summary>
-
-- **Check the build.** The [piercing patch](PIERCING.md) handles single rounds. To pierce with shotgun pellets you need [both patches](COMBINED.md).
-- **Check the pellet.** AP is a damage type. To continue after impact, a pellet also needs special status and `pierceType: 1` or `2`. Ordinary pellets stop even if they destroy the panel.
-- **Check the budget.** At `ToTile: 1.0`, crossing a 10-armour panel costs 10 power. A projectile with exactly 10 left cannot continue. A higher `piercePowerCap` alone cannot make weak terrain damage beat armour.
-- **Check the opening.** A chip or scorch leaves solid cover. `shotgunFollowThrough: true` only lets a later straight special pellet use a real gap. Pellets arriving together still encounter the same cover.
-
-</details>
-
-## Four shots with the UFO rifle
-
-Each of these four slow-motion replays shows **one round** fired from the same rifle. The first pair demonstrates [shotgun.patch](shotgun.patch) and the second shows [piercing.patch](piercing.patch). Each example links to the exact rules used for the shot.
+The first two cases show [shotgun pellets](shotgun.patch) in flight. The last three show [piercing](piercing.patch) through brickwork. Compare a clean breach, an intact wall and a burst that does both.
 
 ### 1. Classic shotgun · Oxce3D style
 
@@ -221,6 +119,112 @@ items:
 
 **Why the same damage?** Both tests fix the damage roll with `RandomType: 3`. Each wall has 10 armour. With `ToTile: 1.0`, the round spends 10 power crossing each panel, even when the wall stays up. That leaves 20 power to hit the Sectoid before armour. [How piercing works](PIERCING.md#rules)
 
+<a name="three-rounds-through-two-walls"></a>
+
+### 5. Piercing AP with a chance to break walls
+
+<p>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="pictures/ap-break-chance.png">
+  <img src="pictures/ap-break-chance.gif" alt="A rifle burst hits a Reaper behind two brick walls. The first shot leaves both panels standing, the second opens the near wall and the third opens the far wall.">
+</picture>
+</p>
+
+**Three rounds through two walls.** Each eligible wall hit has a 20% chance to try a breach. In this burst all three rounds hit the Reaper. The first round leaves two marks. The second knocks out the near panel. The third travels through that gap and breaks the far panel.
+
+[Watch the burst (MP4)](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-break-chance.mp4) · [Still frame](pictures/ap-break-chance.png) · [Rifle and clip (.rul)](examples/ap-break-chance.rul)
+
+**Try it in Test 6.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
+
+#### Wall break rifle configuration
+
+These are the exact UFO rifle and clip rules used in the replay. Each round in the burst gets its own chance at each wall. For normal rifle accuracy and damage rolls, omit `accuracyAuto` and `RandomType`.
+
+```yaml
+# UFO rifle demonstration. Use this file on its own with the piercing patch.
+items:
+  - type: STR_RIFLE
+    accuracyAuto: 500      # Tight group for the wall comparison. Omit for normal aim.
+  - type: STR_RIFLE_CLIP
+    damageType: 1          # AP
+    power: 40
+    pierceType: 1          # Kinetic. Each panel costs penetration power.
+    pierceKeepWalls: true
+    pierceWallBreakChance: 20  # Each eligible contact can try normal destruction.
+    damageAlter:
+      RandomType: 3        # Fixed damage isolates the chance roll.
+      ToTile: 1.0
+```
+
+The rifle rolls **once per eligible wall contact**. It has a 20% chance to try breaking the panel with normal OXCE terrain damage. The other 80% of the time it tries to punch through and leave a mark. Both outcomes require enough power to overcome the armour. A round hitting two panels gets a separate roll at each.
+
+<details>
+<summary>Wall settings and the odds over several shots</summary>
+
+The replay shows one possible outcome. The wall never loses armour from a puncture. If every hit can break the same panel, the chance of a breach by the third hit is **48.8%**, by the fifth **67.2%** and by the tenth **89.3%**. Each new attempt still has the same 20% chance.
+
+| Try this on ammo with piercing enabled | What happens at a qualifying wall |
+| --- | --- |
+| `pierceKeepWalls: false` (default) | OXCE handles terrain damage normally. The chance setting has no effect. |
+| `pierceKeepWalls: true`, chance omitted or `0` | Keep the wall intact on a successful crossing. A bullet chips it and a beam scorches it. |
+| `pierceKeepWalls: true`, chance `1`–`99` | Give each eligible contact a chance to break the panel. Try `20` for the rifle above or `60` for a heavy autocannon. |
+| `pierceKeepWalls: true`, chance `100` | Always try normal destruction on eligible contacts. A weak shot can still stop. |
+
+Omitted fields inherit from the parent rule. Set the chance to `0` to cancel an inherited value. [Eligible walls, damage checks and more examples](PIERCING.md#give-a-wall-a-chance-to-break)
+
+</details>
+
+## Try it
+
+Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.6/OXCEjuice-8.7.1-test6-linux-x86_64.tar.gz). Both contain the full Linux x86-64 build of OXCE with both patches. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
+
+1. Make the AppImage executable and launch it, or unpack the archive and run `play.sh`. The launcher looks for the original game in common OpenXcom and Steam locations.
+2. In **UFO → Mods**, enable **one** demo and apply. All four change the rifle clip. They start disabled.
+3. Start **New Battle** with a rifle. Save before firing so you can replay the shot after editing the rules.
+
+### Bundled demos
+
+| Enable one | What to watch for |
+| --- | --- |
+| **[Wall break test](examples/ap-break-chance.rul)** | Fire through thin brick. A chipped panel still counts as cover. A missing panel leaves a clear path. |
+| **[Shotgun test](test-mod/ShotgunTest)** | Aim near the map edge. Other pellets can still hit if the aimed pellet flies off the map. |
+| **[Piercing test](PIERCING.md#try-it-in-ufo)** | Line up two targets. Check how much power the round has left after hitting the first. |
+| **[Combined test](test-mod/CombinedTest)** | Fire three AP penetrators and seven stun pellets at the same wall. Only the AP pellets can cross it. |
+
+### Test profile
+
+Test 6 uses `~/.local/share/oxcejuice/8.7.1-test6/` or `$XDG_DATA_HOME/oxcejuice/8.7.1-test6/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
+
+## For modders
+
+**Try a recipe.** In the [test profile](#test-profile), back up `mods/ShotgunTest/Ruleset/shotgun_test.rul` outside the mod. Replace the original file with **one** example from the table. Enable only **Shotgun test** and restart. The five files also ship in `usr/share/doc/oxcejuice/examples/` in the Linux archive.
+
+| I want to make… | Start with | First change to try |
+| --- | --- | --- |
+| Ordinary buckshot | [Seven pellets](examples/classic-buckshot.rul) | Keep `shotgunSpecialPellets: 0` and tune the power **per pellet**. |
+| A shell with one HE charge | [Five HE pellets](examples/explosive-shot.rul) | Set `shotgunSpecialPellets: 1`. The other four deal direct damage. |
+| A round that opens cover | [AP breach](examples/ap-breach.rul) | Set `pierceType: 1` and let normal terrain damage decide what breaks. |
+| A beam that leaves scorch marks | [Intact walls](examples/ap-puncture.rul) | Switch `pierceType` to `2`. Keep `pierceKeepWalls: true`. |
+| A rifle that sometimes breaches | [Rifle configuration](#wall-break-rifle-configuration) · [File](examples/ap-break-chance.rul) | Compare `pierceWallBreakChance` at `0`, `20` and `100` on the same panel. |
+
+**Adapt it to your mod.** Use the ammo ID in place of `STR_RIFLE_CLIP`. A self-powered weapon takes the ammo fields itself. Put `shotgunChoke` on the weapon. The wall demo raises `accuracyAuto` and fixes the damage roll to isolate the chance setting. Leave those test overrides out to keep your weapon’s usual accuracy and damage rolls.
+
+**Before porting an existing mod**, check explosive and spawning ammo. Unless a parent sets a different count, **all pellets are special**. Use `shotgunSpecialPellets: 1` for one payload plus direct hits, or `shotgunPellets: 1` for one projectile with no extras. Piercing and follow-through both default to off.
+
+[Pellet roles](#shotgun-rules-for-modders) · [Mixed payloads](#mixed-shell-example) · [Damage overrides](#optional-damage-for-ordinary-pellets) · [Sounds and effects](#sound-and-graphics) · [Spread and choke](#other-oxce-controls) · [Piercing rules](PIERCING.md#rules) · [Both patches](COMBINED.md)
+
+**Test one change at a time.** Compare an open lane with a thin wall, then replay at normal speed and with flight skipped. Check the target behind the wall as well as the wall itself. The Ufopaedia's **Stats for Nerds** view shows the loaded rules. Restore your backup or disable the demos before playing a campaign.
+
+<details>
+<summary>Why did my round stop at the wall?</summary>
+
+- **Check the build.** The [piercing patch](PIERCING.md) handles single rounds. To pierce with shotgun pellets you need [both patches](COMBINED.md).
+- **Check the pellet.** AP is a damage type. To continue after impact, a pellet also needs special status and `pierceType: 1` or `2`. Ordinary pellets stop even if they destroy the panel.
+- **Check the budget.** At `ToTile: 1.0`, crossing a 10-armour panel costs 10 power. A projectile with exactly 10 left cannot continue. A higher `piercePowerCap` alone cannot make weak terrain damage beat armour.
+- **Check the opening.** A chip or scorch leaves solid cover. `shotgunFollowThrough: true` only lets a later straight special pellet use a real gap. Pellets arriving together still encounter the same cover.
+
+</details>
+
 ## What the shotgun patch changes in play
 
 ![A seven-pellet spread crossing a jungle clearing toward a Sectoid. Several trails pass above the target.](pictures/seven-pellets.png)
@@ -277,7 +281,7 @@ The game assigns roles **at launch**. If the aimed pellet flies off the map, its
 
 With **both patches**, only special pellets can pierce. Set `pierceType: 1` for kinetic rounds or `2` for beams. Each special pellet has its own power budget. Leave `pierceType` at `0` to disable piercing for this ammo.
 
-For example, with `shotgunPellets: 10`, `shotgunSpecialPellets: 3` and `pierceType: 1`, only three pellets can pierce. If you also use the [20% wall rule](#three-rounds-through-two-walls), each of those three gets its own chance at each eligible wall. **Want just buckshot?** Set the special count to zero.
+For example, with `shotgunPellets: 10`, `shotgunSpecialPellets: 3` and `pierceType: 1`, only three pellets can pierce. If you also use the [20% wall rule](#5-piercing-ap-with-a-chance-to-break-walls), each of those three gets its own chance at each eligible wall. **Want just buckshot?** Set the special count to zero.
 
 ```yaml
 items:

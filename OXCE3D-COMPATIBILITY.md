@@ -37,7 +37,7 @@ and training rules in the comparison.
 ### Piercing visuals to verify during the port
 
 A dry run on 1.21 found patch conflicts in 16 distinct source files
-across the two patches. These builds have separate renderers. Juice's [wall replays](README.md#four-shots-with-the-ufo-rifle)
+across the two patches. These builds have separate renderers. Juice's [wall replays](README.md#five-replays-with-the-ufo-rifle)
 are classic OXCE. The 1.21 check covers existing pellet flight only.
 Oxce3D has yet to implement Juice piercing or saved wall marks.
 

@@ -91,7 +91,7 @@ No new graphics or changes to the binary tile format are required.
 ## Give a wall a chance to break
 
 With `pierceKeepWalls: true`, add `pierceWallBreakChance` on the same ammo.
-The [rifle replay](README.md#three-rounds-through-two-walls) uses 20%.
+The [rifle replay](README.md#5-piercing-ap-with-a-chance-to-break-walls) uses 20%.
 Here are three starting points for modders.
 
 | Ammo | `pierceType` | `pierceWallBreakChance` | Result |

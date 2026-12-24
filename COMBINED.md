@@ -97,7 +97,7 @@ the same intact panel and each has enough power to destroy it, a 20% setting
 gives a 48.8% chance of at least one breach across those three attempts.
 The seven stun pellets never roll for a breach. With `shotgunSpecialPellets: 0`,
 all ten skip the roll, even if `pierceType` is set. See the
-[rifle burst](README.md#three-rounds-through-two-walls) and
+[rifle burst](README.md#5-piercing-ap-with-a-chance-to-break-walls) and
 [wall rules](PIERCING.md#give-a-wall-a-chance-to-break).
 
 The [wall regression](tests/check.py) fires nine pellets at a destructible
