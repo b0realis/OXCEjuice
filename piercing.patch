@@ -639,14 +639,15 @@ index 067c7b3..f546d11 100644
  	Position _origin, _targetVoxel, _originVoxel;
 diff --git a/src/Battlescape/ProjectilePenetration.cpp b/src/Battlescape/ProjectilePenetration.cpp
 new file mode 100644
-index 0000000..63f4ae7
+index 0000000..83315c5
 --- /dev/null
 +++ b/src/Battlescape/ProjectilePenetration.cpp
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,247 @@
 +// OXCEjuice, GPL-3.0-or-later. Inspired by pWWWa's projectile piercing.
 +#include "ProjectilePenetration.h"
 +#include "Projectile.h"
 +#include "TileEngine.h"
++#include "../Engine/RNG.h"
 +#include "../Mod/Armor.h"
 +#include "../Mod/MapData.h"
 +#include "../Mod/Mod.h"
@@ -838,17 +839,24 @@ index 0000000..63f4ae7
 +		cost = _remaining;
 +		if (type->ToTile > 0)
 +			cost = part->getArmor() / type->ToTile;
-+		if (blast && std::ceil(cost) >= _remaining)
-+			return false;
-+		// A puncture pays the usual terrain cost and must pass OXCE's tile
-+		// damage roll. Never temporarily remove a wall to trace through it:
-+		// that could reveal enemies, trigger objectives or let other pellets through.
-+		if (ammo->getPierceKeepWalls() && (impact == V_WESTWALL || impact == V_NORTHWALL)
++
++		bool keepWall = ammo->getPierceKeepWalls() && (impact == V_WESTWALL || impact == V_NORTHWALL)
 +			&& part->getSpecialType() == TILE && !part->isDoor() && !part->isUFODoor()
-+			&& !part->isBaseModule() && !part->getExplosive())
++			&& !part->isBaseModule() && !part->getExplosive();
++		if ((blast || keepWall) && std::ceil(cost) >= _remaining)
++			return false;
++
++		// Choose the route before rolling damage. Both routes test armour once.
++		// The endpoints consume no extra RNG, including the default of zero.
++		if (keepWall)
 +		{
-+			if (type->ToTile <= 0 || std::ceil(cost) >= _remaining)
-+				return false;
++			const int chance = ammo->getPierceWallBreakChance();
++			keepWall = chance == 0 || (chance < 100 && !RNG::percent(chance));
++		}
++		if (keepWall)
++		{
++			// Only this projectile can cross the intact face. Temporarily removing
++			// it would expose the far side and let other pellets through.
 +			const int roll = type->getRandomDamageForTile(power, type->getRandomDamage(power));
 +			if (type->getTileFinalDamage(roll) < part->getArmor())
 +				return false;
@@ -1222,10 +1230,10 @@ index 839f803..5b6b48c 100644
    Battlescape/PromotionsState.cpp
    Battlescape/PsiAttackBState.cpp
 diff --git a/src/Mod/RuleItem.cpp b/src/Mod/RuleItem.cpp
-index 41a6ee4..d88c9a5 100644
+index 41a6ee4..b0e4ae0 100644
 --- a/src/Mod/RuleItem.cpp
 +++ b/src/Mod/RuleItem.cpp
-@@ -475,6 +475,27 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+@@ -475,6 +475,32 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
  	reader.tryRead("powerForAnimation", _powerForAnimation);
  	reader.tryRead("hidePower", _hidePower);
  	reader.tryRead("ignoreAmmoPower", _ignoreAmmoPower);
@@ -1234,6 +1242,9 @@ index 41a6ee4..d88c9a5 100644
 +	// Ammo (or a self-powered weapon), in ruleset shorthand:
 +	//   {pierceType: 1, pierceKeepWalls: true} punch through ordinary walls
 +	//   {pierceType: 2, pierceKeepWalls: true} scorch them instead of breaching
++	//   {pierceType: 1, pierceKeepWalls: true, pierceWallBreakChance: 20}
++	//     One chance in five per eligible panel to try normal destruction.
++	//     Omit the chance to keep every panel. Set 0 to clear an inherited chance.
 +	// Omit pierceKeepWalls for normal destruction, or set false to undo inheritance.
 +	//   {power: 90, pierceType: 1}                       kinetic, weaker after each hit
 +	//   {power: 60, pierceType: 2, piercePowerCap: 180} beam, retains power at range
@@ -1243,6 +1254,8 @@ index 41a6ee4..d88c9a5 100644
 +	// A zero cap starts with the firing power. Set pierceType: 0 to undo inheritance.
 +	reader.tryRead("pierceType", _pierceType);
 +	reader.tryRead("pierceKeepWalls", _pierceKeepWalls);
++	reader.tryRead("pierceWallBreakChance", _pierceWallBreakChance);
++	_pierceWallBreakChance = std::clamp(_pierceWallBreakChance, 0, 100);
 +	reader.tryRead("piercePowerCap", _piercePowerCap);
 +	reader.tryRead("pierceAOEDamageType", _pierceAOEDamageType);
 +	if (_pierceType < 0 || _pierceType > 2)
@@ -1254,24 +1267,26 @@ index 41a6ee4..d88c9a5 100644
  	reader.tryRead("stimulantActionName", _stimulantActionName);
  	reader.tryRead("healActionName", _healActionName);
 diff --git a/src/Mod/RuleItem.h b/src/Mod/RuleItem.h
-index feaf6ff..dbaf19c 100644
+index feaf6ff..e434d58 100644
 --- a/src/Mod/RuleItem.h
 +++ b/src/Mod/RuleItem.h
-@@ -405,6 +405,8 @@ private:
+@@ -405,6 +405,9 @@ private:
  	int _power, _powerForAnimation;
  	bool _hidePower;
  	bool _ignoreAmmoPower;
 +	bool _pierceKeepWalls = false;
++	int _pierceWallBreakChance = 0;
 +	int _pierceType = 0, _piercePowerCap = 0, _pierceAOEDamageType = DT_AP;
  	float _powerRangeReduction;
  	float _powerRangeThreshold;
  	std::vector<std::vector<std::string>> _compatibleAmmoNames = std::vector<std::vector<std::string>>(AmmoSlotMax);
-@@ -686,6 +688,11 @@ public:
+@@ -686,6 +689,12 @@ public:
  
  	/// Get additional power from unit statistics
  	int getPowerBonus(BattleActionAttack::ReadOnly attack) const;
 +	/// Optional projectile piercing, configured on the damage item.
 +	bool getPierceKeepWalls() const { return _pierceKeepWalls; }
++	int getPierceWallBreakChance() const { return _pierceWallBreakChance; }
 +	int getPierceType() const { return _pierceType; }
 +	int getPiercePowerCap() const { return _piercePowerCap; }
 +	ItemDamageType getPierceAOEDamageType() const { return static_cast<ItemDamageType>(_pierceAOEDamageType); }
@@ -1481,14 +1496,15 @@ index af18529..ea3db58 100644
  	_mapData->ID[part] = mapDataID;
  	_mapData->SetID[part] = mapDataSetID;
 diff --git a/src/Ufopaedia/StatsForNerdsState.cpp b/src/Ufopaedia/StatsForNerdsState.cpp
-index 1ad61f5..bc3bb93 100644
+index 1ad61f5..261f29d 100644
 --- a/src/Ufopaedia/StatsForNerdsState.cpp
 +++ b/src/Ufopaedia/StatsForNerdsState.cpp
-@@ -1934,6 +1934,10 @@ void StatsForNerdsState::initItemList()
+@@ -1934,6 +1934,11 @@ void StatsForNerdsState::initItemList()
  
  	addInteger(ss, itemRule->getMinRange(), "minRange");
  	addInteger(ss, itemRule->getMaxRange(), "maxRange", 200);
 +	addBoolean(ss, itemRule->getPierceKeepWalls(), "pierceKeepWalls");
++	addInteger(ss, itemRule->getPierceWallBreakChance(), "pierceWallBreakChance", 0);
 +	addInteger(ss, itemRule->getPierceType(), "pierceType", 0);
 +	addInteger(ss, itemRule->getPiercePowerCap(), "piercePowerCap", 0);
 +	addInteger(ss, itemRule->getPierceAOEDamageType(), "pierceAOEDamageType", DT_AP);

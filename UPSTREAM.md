@@ -35,6 +35,7 @@ The patch broke the wall with zero rear hits. The next shell can use the gap.
 | HE or spawning shotgun | **Review these first.** Following Yankes's suggestion, all pellets are special by default. Zero disables payloads. A positive count selects the aimed pellet first. For stock's single HE hit with no extra impacts, set `shotgunPellets: 1`. |
 | Cover | `shotgunFollowThrough` defaults off. Enabling it lets a later straight special pellet use a real opening made earlier in the shell. |
 | Piercing | `pierceType` defaults off. On its own this patch retains stock shotgun behaviour. Together, only special pellets can pay to cross a barrier or unit. A body can be crossed once per projectile. |
+| Kept walls | `pierceWallBreakChance` defaults to 0. With preservation enabled, eligible contacts can opt into ordinary terrain damage. No armour tracking or extra RNG draw at 0 or 100. |
 | Saves | The optional `pierceKeepWalls` setting adds cosmetic marks to battle saves. A mark grants no passage to later shots. The binary tile layout stays unchanged. |
 
 ## Review with mod authors
@@ -64,7 +65,7 @@ I would review any change to cascading explosions separately.
 
 [Build and reverse the patches](INSTALL.md) · [Four replays and rules](README.md#four-shots-with-the-ufo-rifle) · [Combined examples](COMBINED.md) · [Reproduction and results](tests/README.md)
 
-The four-build suite covers 728 OXCE launches. Separate tests with controlled
+The four-build suite covers 796 OXCE launches. Separate tests with controlled
 ammo overrides in X-Piratez, The X-Com Files, 40K and Final Mod Pack exercise
 damage scripts and playback parity. Very large explosive volleys can still
 stall a frame. The [timings](tests/README.md#performance) measure simulation

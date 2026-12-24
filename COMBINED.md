@@ -18,8 +18,8 @@ sets a different count, **all** pellets are special and can explode or spawn.
 ## Try a mixed shell
 
 Copy [CombinedTest](test-mod/CombinedTest) into a separate UFO profile's
-`mods` directory. Linux Test 5 includes it. Enable **Combined test** alone
-and equip a rifle in New Battle. All three demos change the same clip.
+`mods` directory. Linux Test 6 includes it. Enable **Combined test** alone
+and equip a rifle in New Battle. All four demos change the same clip.
 
 The [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul)
 starts with wall preservation and follow-through enabled. Ctrl-fire through
@@ -56,11 +56,12 @@ Change one rule at a time and restart to compare.
 | --- | --- |
 | `shotgunSpecialPellets: 0` | All ten are direct stun hits. None can pierce, explode, spawn or follow through. |
 | `shotgunSpecialPellets: 1` | Only the aimed pellet is special. If it flies off the map, the other nine stay ordinary. |
-| Omit the special count or set it to `-1` | All ten use the special rules. The two ordinary overrides have no effect. Use `-1` to override an inherited count. |
+| Set the special count to `-1` | All ten use the special rules. The two ordinary overrides have no effect. Omitting the count inherits the parent value, which defaults to all. |
 | Omit both ordinary overrides | The seven ordinary pellets inherit AP at power 40, including local damage changes. They still stop. |
 | `pierceType: 0` | With follow-through off, a special pellet stops at its first impact and keeps its other special effects. |
 | `pierceType: 2` | Crossing costs the same budget as kinetic piercing. Damage follows normal range falloff even with very little budget left. |
-| `pierceKeepWalls: true` | Each piercing pellet pays to cross an ordinary wall and leaves a chip or scorch. The next pellet still encounters that wall. |
+| `pierceKeepWalls: true` | At the default chance of zero, each piercing pellet pays to cross an ordinary wall and leaves a chip or scorch. The next pellet still encounters that wall. |
+| Add `pierceWallBreakChance: 20` | Each eligible special pellet gets a 20% chance per panel to try normal destruction. Ordinary pellets still apply direct damage and stop. |
 
 ## One wall, two ways through
 
@@ -90,6 +91,14 @@ later pellet cannot use the mark. Ordinary pellets still apply their normal
 damage and can break the wall. To keep it standing with a mixed load, give
 ordinary pellets a low `shotgunNormalPower` or a damage type that cannot
 damage terrain.
+
+**Three special pellets, seven ordinary.** If the three penetrators reach
+the same intact panel and each has enough power to destroy it, a 20% setting
+gives a 48.8% chance of at least one breach across those three attempts.
+The seven stun pellets never roll for a breach. With `shotgunSpecialPellets: 0`,
+all ten skip the roll, even if `pierceType` is set. See the
+[rifle burst](README.md#three-rounds-through-two-walls) and
+[wall rules](PIERCING.md#give-a-wall-a-chance-to-break).
 
 The [wall regression](tests/check.py) fires nine pellets at a destructible
 panel. The first can break it. Pellet three arrives later. The table counts

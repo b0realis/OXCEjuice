@@ -1,0 +1,13 @@
+# UFO rifle demonstration. Use this file on its own with the piercing patch.
+items:
+  - type: STR_RIFLE
+    accuracyAuto: 500      # Tight group for the wall comparison. Omit for normal aim.
+  - type: STR_RIFLE_CLIP
+    damageType: 1          # AP
+    power: 40
+    pierceType: 1          # Kinetic. Each panel costs penetration power.
+    pierceKeepWalls: true
+    pierceWallBreakChance: 20  # Each eligible contact can try normal destruction.
+    damageAlter:
+      RandomType: 3        # Fixed damage isolates the chance roll.
+      ToTile: 1.0

@@ -88,6 +88,37 @@ On reload, the game checks marks against the restored terrain and discards
 entries for missing faces or coordinates outside the recorded tile.
 No new graphics or changes to the binary tile format are required.
 
+## Give a wall a chance to break
+
+With `pierceKeepWalls: true`, add `pierceWallBreakChance` on the same ammo.
+The [rifle replay](README.md#three-rounds-through-two-walls) uses 20%.
+Here are three starting points for modders.
+
+| Ammo | `pierceType` | `pierceWallBreakChance` | Result |
+| --- | ---: | ---: | --- |
+| Needle rifle | 1 | 0 | A successful crossing leaves only a chip. |
+| Cutting beam | 2 | 35 | Each eligible contact has a 35% chance to try breaking the wall. Other successful crossings leave a scorch. |
+| Heavy autocannon | 1 | 60 | More shots attempt a breach. Later rounds of the burst can use the gap. |
+
+The choice is made for **each projectile at each eligible wall face**.
+The projectile needs enough budget to pay for that wall and continue.
+The game then chooses one of two ways to resolve the contact.
+
+1. **Keep the panel.** Test damage against its armour. If the test passes,
+   leave a mark and allow this projectile through.
+2. **Try to break the panel.** Apply ordinary OXCE terrain damage once.
+   The projectile can continue only if the struck voxel clears. Rubble can stop it.
+
+Either crossing costs the same power. A value of `100` always selects
+the second path for qualifying hits. It cannot force a weak shot through
+a strong wall. With preservation disabled, the chance setting is ignored.
+
+At `0` and `100` there is no extra random draw. Intermediate values use
+OXCE's seeded combat RNG. Skipping the flight gives the same outcome.
+A puncture never reduces armour. There is no shot counter or extra save data.
+For a panel that would break on any ordinary roll, the probability of a
+breach after N eligible attempts at chance P% is `1 − (1 − P/100)^N`.
+
 ## Rules
 
 Set the fields on the ammo, or on the weapon if it supplies its own ammo.
@@ -98,6 +129,7 @@ They also appear in OXCE's Stats for Nerds display.
 | `pierceType` | `0` | 0 off, 1 kinetic, 2 beam. Unknown values turn it off. |
 | `piercePowerCap` | `0` | Zero starts with firing power including bonuses, before falloff. A positive value replaces that budget. Clamped to 0–1000. |
 | `pierceKeepWalls` | `false` | Preserve ordinary walls on piercing contacts. Set false to restore destruction on inherited ammo. Has no effect with piercing off. |
+| `pierceWallBreakChance` | `0` | Percentage of eligible kept-wall contacts that attempt normal destruction. Clamped to 0–100. Set 0 to clear an inherited chance. |
 | `pierceAOEDamageType` | `1` | OXCE damage ID for an explosive round's direct entry hit. IDs 1–19 are accepted. Invalid IDs fall back to AP. |
 
 Omitting a field keeps the inherited value. Explicit zero on `pierceType`
@@ -207,8 +239,9 @@ items:
 ```
 
 The aimed pellet and the next pellet each get 125 points. The other six
-stop at or before their planned contacts. Omit `shotgunSpecialPellets` to make every
-pellet eligible, or use zero to give none of them piercing.
+stop at or before their planned contacts. Set `shotgunSpecialPellets` to `0` to prevent
+all eight from piercing. Omit the field to inherit the parent count,
+or set `-1` to make every pellet eligible.
 
 **Follow-through** lets a later special pellet on a straight path use a
 hole opened earlier in the same shell. It is independent of piercing.

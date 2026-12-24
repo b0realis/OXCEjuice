@@ -4,8 +4,8 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. Neither patch installs these test files.
 
-The complete run on the pinned OXCE revision used **728 game launches**
-for **3,178 firing actions**. A three-shell burst counts as one action.
+The complete run on the pinned OXCE revision used **796 game launches**
+for **3,246 firing actions**. A three-shell burst counts as one action.
 Six launches only test ruleset loading. Each build with the shotgun patch
 accepts 4,096 pellets and rejects −1 and 4,097 with the offending item ID.
 The [mod checks](#mod-checks), [timings](#performance) and [sanitizers](#sanitizers)
@@ -16,9 +16,18 @@ covers a separate set of unmodified mod weapons, playback and training.
 | Executable | Launches | Actions | Purpose |
 | --- | ---: | ---: | --- |
 | Stock OXCE | 33 | 362 | Establish controls and reproduce the original wall and map-edge cases. |
-| Shotgun only | 213 | 1,263 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
-| Piercing only | 118 | 139 | Check single rounds, intact walls, permanent marks and stock shotguns. |
-| Both patches | 364 | 1,414 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
+| Shotgun only | 217 | 1,267 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
+| Piercing only | 146 | 167 | Check single rounds, intact walls, permanent marks and stock shotguns. |
+| Both patches | 400 | 1,450 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
+
+### Compatibility with the previous piercing build
+
+For the optional wall rule, we also compared the builds before and after the
+change with `pierceWallBreakChance` omitted. We fired 32 shots per case through
+two ordinary panels with wall preservation on. The piercing-only build ran
+single kinetic rounds and beams. The combined build ran both again and repeated
+them with three pellets. All 192 pairs matched, including damage, flight ticks
+and the final combat RNG state.
 
 ## Build four clean configurations
 
@@ -82,6 +91,9 @@ damage through two 10-armour barriers and a line of two targets.
 | Two retained walls, kinetic and beam | Verify damage of 19 and 39 HP respectively. Check the original wall, blocked sight, blocked movement and collision for another shot. |
 | Empty lane after two intact walls | Three piercing pellets at six voxels per tick. The visible trail must cross the far face and finish in 19 ticks, with the same result as a skipped shot. |
 | Same two walls at 6, 16 and 100 voxels per tick | Flight takes 28, 11 and 2 ticks. A fast round can cross both walls in one tick. Damage, cost and RNG state must agree at all speeds and with skipped playback. |
+| Wall-break chance | Omitted, 0 and negative values keep the same marks and combat seed. At 100 and above, qualifying contacts match ordinary destruction. Weak damage still fails. An insufficient budget or disabled preservation consumes no chance roll. |
+| 20% wall-break chance | Fixed seeds exercise both outcomes, beam marks and a three-round burst. After round two opens the first panel, damage behind the two walls totals 19 + 19 + 29. Normal and skipped playback agree. |
+| Special pellet eligibility | Zero special pellets bypass wall preservation and its chance roll. One special can cross two walls while two ordinary pellets stop. The shotgun-only build ignores the field. |
 | Two 7-armour panels with `ToTile: 0.7` | Each costs 10. A 40-power round deals 19 damage past both, with or without skipping. Widening the multiplier before division used to charge 11 per panel. |
 | Insufficient budget or failed terrain roll | Mark only walls the projectile actually crossed. Mission objectives still take normal damage. |
 | Wall pixels before and after the flash | Check visible breach chips, puncture highlights, immediate fog changes, chipped or charred rims, redraw, save and reload, replacing a mark, the 16-mark cap and demolition of just one face. Discard saved marks for a floor or a missing wall. |
@@ -473,10 +485,10 @@ at that point. The [optional startup fix](../fixes/new-battle.patch) makes
 the getter static so it can read the existing shared game pointer safely.
 Neither gameplay patch requires it.
 
-With that fix applied, the combined executable passed 260 additional
+With that fix applied, the combined executable passed 296 additional
 launches under AddressSanitizer and UndefinedBehaviorSanitizer with no
 diagnostics. These covered impact visibility and timing, normal and
-forced aim, guidance, piercing, shared openings, terrain chains, large
+forced aim, guidance, piercing, wall-break rolls, shared openings, terrain chains, large
 targets, casualties and scripted training. Leak detection was disabled.
 
 To run the full suite with the same checks, start a fresh combined source

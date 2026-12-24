@@ -1,4 +1,4 @@
-# OXCEjuice Linux Test 5 | Combined test | UFO rifle
+# OXCEjuice Linux Test 6 | Combined test | UFO rifle
 # Enable only this demo. Edit the copy in your test profile and restart.
 # Test across a thin, ordinary wall. Keep friendlies clear of the far side.
 items:
@@ -25,6 +25,7 @@ items:
     pierceType: 1                # 0 off, 1 kinetic (chips), 2 beam (scorches).
     piercePowerCap: 125          # Travel budget, not damage. 0 uses firing power.
     pierceKeepWalls: true        # Cross paid ordinary panels intact. False allows normal destruction.
+    # pierceWallBreakChance: 20   # Default 0. Try normal destruction on 20% of eligible contacts.
     pierceAOEDamageType: 1       # AP entry damage for explosive ammo. Idle in this direct test.
 
     # Seven ordinary pellets. Omit these two lines to inherit the ammo's damage and power.

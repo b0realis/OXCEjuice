@@ -423,7 +423,7 @@ def check_piercing(stock, shotgun, piercing, both):
                    "    shotgunSpread: 0\n" + special_rule(special) + ammo +
                    "  - type: STR_RIFLE\n    accuracySnap: 500\n    accuracyAuto: 500\n" + weapon)
         wall = scene in ("plates", "guided", "solid", "lob", "insert", "insertArc",
-                         "behind", "bothSides", "breach", "exit", "fractional", "kept", "keptOnce", "stopped", "objective")
+                         "behind", "bothSides", "breach", "exit", "chance", "fractional", "kept", "keptOnce", "stopped", "objective")
         case = dict(count=count, shots=1, scene=scene, near=not wall, wall=wall, payload=payload,
                     extra=ruleset, **extra)
         played = run(exe, speed=speed, **case)
@@ -470,6 +470,48 @@ def check_piercing(stock, shotgun, piercing, both):
     if fire(shotgun, count=3, ammo=keep) != fire(shotgun, count=3):
         raise RuntimeError("The shotgun-only build interpreted pierceKeepWalls")
     print("Retained walls, independent costs, mark styles, occlusion, saves and demolition passed")
+
+    # Use the same two ordinary panels in both routes. The first shot
+    # crosses each one, even when the terrain roll destroys the panel.
+    def chance(percent):
+        return f"    pierceWallBreakChance: {percent}\n"
+
+    for exe in (piercing, both):
+        intact = fire(exe, "chance", ammo=keep)
+        breach = fire(exe, "chance")
+        expect(intact, hits=1, broken=0, damage=19)
+        expect(breach, hits=1, broken=1, damage=19)
+        for percent in (-1, 0, 100, 101):
+            expected = intact if percent <= 0 else breach
+            if fire(exe, "chance", ammo=keep + chance(percent)) != expected:
+                raise RuntimeError(f"Wall chance {percent} changed the expected result or combat RNG")
+
+        # Different seeds exercise both outcomes on the first panel.
+        # The second still charges for passage. fire() also checks skip.
+        for offset, broken in ((1, 0), (5, 1)):
+            expect(fire(exe, "chance", ammo=keep + chance(20), offset=offset),
+                   hits=1, broken=broken, damage=19)
+        # The burst pays for two walls twice, then just one (19 + 19 + 29).
+        expect(fire(exe, "chance", burst=True, ammo=keep + chance(20), offset=4),
+               hits=3, broken=1, damage=69)
+        expect(fire(exe, "chance", kind=2, ammo=keep + chance(20), offset=4),
+               hits=1, broken=0, damage=39)
+        expect(fire(exe, "stopped", power=5, cap=100, ammo=keep + chance(100)), hits=0, broken=0)
+        if fire(exe, "stopped", cap=10, ammo=keep + chance(20)) != fire(exe, "stopped", cap=10, ammo=keep):
+            raise RuntimeError("Insufficient piercing budget consumed a wall roll")
+        if fire(exe, "chance", ammo=chance(20)) != breach:
+            raise RuntimeError("Disabled wall preservation consumed a wall roll")
+
+    ordinary = fire(both, count=3, special=0, ammo=keep)
+    expect(ordinary, broken=1, hits=0)
+    for percent in (20, 100):
+        if fire(both, count=3, special=0, ammo=keep + chance(percent)) != ordinary:
+            raise RuntimeError("Ordinary pellets used the optional wall rule")
+    expect(fire(both, "chance", count=3, special=1, ammo=keep + chance(100) + weak),
+           hits=1, damage=19, broken=1)
+    if fire(shotgun, count=3, ammo=keep + chance(20)) != fire(shotgun, count=3):
+        raise RuntimeError("The shotgun-only build interpreted pierceWallBreakChance")
+    print("Wall break chance, armour, budget, RNG endpoints and special pellet eligibility passed")
 
     # Insert an indestructible wall *after* the game has already aimed.
     # An obstacle behind the shot must neither stop it nor mask one ahead.

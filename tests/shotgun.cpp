@@ -179,7 +179,7 @@ int main(int argc, char **argv) try
 		battle->getUnits()->push_back(unit);
 		return unit;
 	};
-	const bool retained = scene == "exit" || scene == "fractional" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
+	const bool retained = scene == "chance" || scene == "exit" || scene == "fractional" || scene == "kept" || scene == "stopped" || scene == "keptOnce";
 	const bool feedback = scene == "sparks" || scene == "hidden";
 	const bool aimAtWall = scene == "aimWall" || scene == "forceWall";
 	const bool replace = scene == "replace";
@@ -631,11 +631,16 @@ int main(int argc, char **argv) try
 			{
 				auto pos = panel->getPosition();
 				auto *before = battle->getTile(pos - Position(1, 0, 0));
+				const auto *marks = battle->getWallMarks(pos, O_WESTWALL);
+				if (scene == "chance" && panel->getMapData(O_WESTWALL) != barrier)
+				{
+					require(!marks, "mark survived a random breach");
+					continue;
+				}
 				require(panel->getMapData(O_WESTWALL) == barrier, "piercing destroyed cover");
 				require(battle->getPathfinding()->isBlockedDirection(actor, before, 2), "puncture opened movement");
 				require(battle->getTileEngine()->horizontalBlockage(before, panel, DT_NONE) > 0, "puncture opened sight");
-				const auto *marks = battle->getWallMarks(pos, O_WESTWALL);
-				const bool paid = scene == "exit" || scene == "fractional" || scene == "kept" || (scene == "keptOnce" && panel == wall);
+				const bool paid = scene == "chance" || scene == "exit" || scene == "fractional" || scene == "kept" || (scene == "keptOnce" && panel == wall);
 				require(bool(marks) == paid, "wrong pierced wall count");
 				if (marks)
 				{
