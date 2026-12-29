@@ -1,12 +1,18 @@
 # OXCEjuice
 
-**Shotguns and piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom) 8.7.1** · Linux Test 7 · Experimental
+**Shotguns and piercing for [OpenXcom Extended](https://github.com/MeridianOXC/OpenXcom) 8.7.2** · Experimental 8 · Linux x86-64
 
-[**Download Test 7**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.1-juice-test.7) · [Play the demos](#try-it) · [For modders](#for-modders) · [Build from source](INSTALL.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
+[**Download Experimental 8**](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.2-juice-test.8) · [Play the demos](#try-it) · [For modders](#for-modders) · [Build from source](INSTALL.md) · [Tests](#checked-against-oxce) · [Upstream review](UPSTREAM.md) · [Credits](#with-thanks)
 
 A shell can scatter buckshot, carry a handful of explosive pellets or punch through cover. Each pellet follows its own path. You decide which ones can explode, spawn something or keep going after a hit.
 
-**New in Test 7** · A gold ring opens around the point of impact. Sparks follow the round through the wall. A panel that holds keeps a bullet hole or beam scorch. A panel that breaks throws chips through the gap. Nearby pellets share a flash, while each hit still resolves independently. No ruleset changes are needed.
+**New in Experimental 8** · Single rounds and shotgun pellets now share one impact handler on OXCE 8.7.2. Thanks to **pWWWa** for the grouped flight and piercing design, and **Mumble** for testing individual pellet effects and suggesting that repeated punctures could eventually bring down a wall.
+
+**Try a mixed shell against thin cover.** If the aimed pellet flies off the map, the other pellets still land. Pellets arriving together meet the same wall. With follow-through enabled, a later special pellet can use a real opening.
+
+**For upstream review** · [Download the standalone patch](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.2-juice-test.8/unified-projectiles.patch) or [inspect the diff](unified-projectiles.patch). Apply it alone on clean OXCE. [Follow one shot through the code](UNIFIED.md#where-to-start-the-review).
+
+**Reading a hit** · A gold ring opens around the point of impact. Sparks follow the round through the wall. A panel that holds keeps a bullet hole or beam scorch. A panel that breaks throws chips through the gap. Nearby pellets share a flash, while each hit still resolves independently. No ruleset changes are needed.
 
 <a name="four-shots-with-the-ufo-rifle"></a>
 
@@ -14,7 +20,7 @@ A shell can scatter buckshot, carry a handful of explosive pellets or punch thro
 
 The first two cases show [shotgun pellets](shotgun.patch) in flight. The last three show [piercing](piercing.patch) through brickwork. Compare a clean breach, an intact wall and a burst that does both.
 
-[Watch Cases 3–5 at capture speed with a close-up of both walls (MP4)](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-cases-3-4-5.mp4). The individual replays below slow down the impacts.
+[Watch the Test 7 recording of Cases 3–5 at capture speed with a close-up of both walls (MP4)](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-cases-3-4-5.mp4). The individual replays below slow down the impacts.
 
 ### 1. Classic shotgun · Oxce3D style
 
@@ -136,7 +142,7 @@ items:
 
 [Watch the burst (MP4)](https://raw.githubusercontent.com/b0realis/OXCEjuice/main/pictures/ap-break-chance.mp4) · [Still frame](pictures/ap-break-chance.png) · [Rifle and clip (.rul)](examples/ap-break-chance.rul)
 
-**Try it in Test 7.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
+**Try it in Experimental 8.** Enable **Wall break test** alone in UFO. Equip a rifle, hold **Ctrl** to aim beyond two thin walls and fire an auto burst. Keep friendlies clear of the far side.
 
 #### Wall break rifle configuration
 
@@ -178,7 +184,7 @@ Omitted fields inherit from the parent rule. Set the chance to `0` to cancel an 
 
 ## Try it
 
-Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.1-juice-test.7/OXCEjuice-8.7.1-test7-linux-x86_64.tar.gz). Both contain the full Linux x86-64 build of OXCE with both patches. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
+Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.2-juice-test.8/OXCEjuice-8.7.2-test8-linux-x86_64.AppImage) or [Linux archive](https://github.com/b0realis/OXCEjuice/releases/download/v8.7.2-juice-test.8/OXCEjuice-8.7.2-test8-linux-x86_64.tar.gz). Both contain classic isometric OXCE 8.7.2 built with the unified patch. Supply your own **UFO** or **TFTD** data. The rifle demos use **UFO**.
 
 1. Make the AppImage executable and launch it, or unpack the archive and run `play.sh`. The launcher looks for the original game in common OpenXcom and Steam locations.
 2. In **UFO → Mods**, enable **one** demo and apply. All four change the rifle clip. They start disabled.
@@ -195,7 +201,7 @@ Download the [AppImage](https://github.com/b0realis/OXCEjuice/releases/download/
 
 ### Test profile
 
-Test 7 uses `~/.local/share/oxcejuice/8.7.1-test7/` or `$XDG_DATA_HOME/oxcejuice/8.7.1-test7/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
+Experimental 8 uses `~/.local/share/oxcejuice/8.7.2-test8/` or `$XDG_DATA_HOME/oxcejuice/8.7.2-test8/`. If the launcher misses your data, put the original game folders under `UFO/` or `TFTD/` there. Your regular campaigns and earlier test profiles stay separate. The launcher prints the test number and commit. The game menu shows the upstream OXCE version.
 
 ## For modders
 
@@ -213,14 +219,14 @@ Test 7 uses `~/.local/share/oxcejuice/8.7.1-test7/` or `$XDG_DATA_HOME/oxcejuice
 
 **Before porting an existing mod**, check explosive and spawning ammo. Unless a parent sets a different count, **all pellets are special**. Use `shotgunSpecialPellets: 1` for one payload plus direct hits, or `shotgunPellets: 1` for one projectile with no extras. Piercing and follow-through both default to off.
 
-[Pellet roles](#shotgun-rules-for-modders) · [Mixed payloads](#mixed-shell-example) · [Damage overrides](#optional-damage-for-ordinary-pellets) · [Sounds and effects](#sound-and-graphics) · [Spread and choke](#other-oxce-controls) · [Piercing rules](PIERCING.md#rules) · [Both patches](COMBINED.md)
+[Pellet roles](#shotgun-rules-for-modders) · [Mixed payloads](#mixed-shell-example) · [Damage overrides](#optional-damage-for-ordinary-pellets) · [Sounds and effects](#sound-and-graphics) · [Spread and choke](#other-oxce-controls) · [Piercing rules](PIERCING.md#rules) · [Both features](COMBINED.md)
 
 **Test one change at a time.** Compare an open lane with a thin wall, then replay at normal speed and with flight skipped. Check the target behind the wall as well as the wall itself. The Ufopaedia's **Stats for Nerds** view shows the loaded rules. Restore your backup or disable the demos before playing a campaign.
 
 <details>
 <summary>Why did my round stop at the wall?</summary>
 
-- **Check the build.** The [piercing patch](PIERCING.md) handles single rounds. To pierce with shotgun pellets you need [both patches](COMBINED.md).
+- **Check the build.** The [piercing patch](PIERCING.md) handles single rounds. For piercing shotgun pellets use [both independent patches](COMBINED.md) or the [unified patch alone](UNIFIED.md).
 - **Check the pellet.** AP is a damage type. To continue after impact, a pellet also needs special status and `pierceType: 1` or `2`. Ordinary pellets stop even if they destroy the panel.
 - **Check the budget.** At `ToTile: 1.0`, crossing a 10-armour panel costs 10 power. A projectile with exactly 10 left cannot continue. A higher `piercePowerCap` alone cannot make weak terrain damage beat armour.
 - **Check the opening.** A chip or scorch leaves solid cover. `shotgunFollowThrough: true` only lets a later straight special pellet use a real gap. Pellets arriving together still encounter the same cover.
@@ -281,7 +287,7 @@ The game assigns roles **at launch**. If the aimed pellet flies off the map, its
 
 ### Which pellets can pierce?
 
-With **both patches**, only special pellets can pierce. Set `pierceType: 1` for kinetic rounds or `2` for beams. Each special pellet has its own power budget. Leave `pierceType` at `0` to disable piercing for this ammo.
+In either combined build, only special pellets can pierce. Set `pierceType: 1` for kinetic rounds or `2` for beams. Each special pellet has its own power budget. Leave `pierceType` at `0` to disable piercing for this ammo.
 
 For example, with `shotgunPellets: 10`, `shotgunSpecialPellets: 3` and `pierceType: 1`, only three pellets can pierce. If you also use the [20% wall rule](#5-piercing-ap-with-a-chance-to-break-walls), each of those three gets its own chance at each eligible wall. **Want just buckshot?** Set the special count to zero.
 
@@ -422,15 +428,16 @@ debug view shows the special count, follow-through, ordinary damage and presenta
 
 ## Quick start for OXCE developers
 
-These patches target **OpenXcom Extended 8.7.1**, [`oxce-plus` at `f0134ef`](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782). Check the patches first on any other revision.
+Experimental 8 uses [OXCE 8.7.2 at `b98e252`](https://github.com/MeridianOXC/OpenXcom/commit/b98e252dac417ffed339aa76c0c2211a26bfe962). The unified patch also works on [8.7.1 at `f0134ef`](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782). Use a clean checkout for each variant.
 
 | Source | What it adds |
 | --- | --- |
 | [`shotgun.patch`](shotgun.patch) | Independent pellet flight, mixed payloads, follow-through and presentation controls. |
 | [`piercing.patch`](piercing.patch) | Optional piercing through units and terrain, power costs, entry and exit sparks, wall marks and a chance to breach. |
-| [Both patches](COMBINED.md) | Special pellets can pierce independently. Either patch can be applied or removed first. |
+| [Both independent patches](COMBINED.md) | Special pellets can pierce independently. Either patch can be applied or removed first. |
+| [`unified-projectiles.patch`](unified-projectiles.patch) | Both features in the shared flight loop. Use this file alone on a clean checkout. |
 
-From the clean **OXCE** checkout, with `OXCEjuice` alongside it, check and apply the patches you want. Omit the corresponding pair of commands for any patch you don't need.
+To test the **unified version**, follow the [single-patch instructions](UNIFIED.md#apply-and-inspect). For the **independent versions**, run the commands below from clean OXCE with `OXCEjuice` alongside it. Omit the pair for any feature you don't need.
 
 ```sh
 git apply --check --whitespace=error-all ../OXCEjuice/shotgun.patch
@@ -477,7 +484,7 @@ On the tested stock revision only direct-damage shells trace extra pellets, and 
 
 ## Checked against OXCE
 
-The [regression suite](tests/README.md) covers stock OXCE, each patch alone and both together. It checks 3,246 firing actions across 796 launches, including Ctrl fire, impact visibility, guided shots and skipped playback. A separate [mod check](tests/README.md#mod-checks) compares scripted and unscripted damage in X-Piratez, The X-Com Files, 40K and Final Mod Pack. See the [timings](tests/README.md#performance) for drawing and simulation costs.
+The [regression suite](tests/README.md) compares stock OXCE, shotgun only, piercing only and the unified build. It checks 3,246 firing actions across 796 launches, including Ctrl fire, impact visibility, guided shots and skipped playback. A separate [mod check](tests/README.md#mod-checks) compares scripted and unscripted damage in X-Piratez, The X-Com Files, 40K and Final Mod Pack. See the [timings](tests/README.md#performance) for drawing and simulation costs.
 
 The replays above use controlled firing lanes in UFO battles. For these captures the test makes both sides of the wall visible. In play, sparks appear only where your squad can see.
 
@@ -496,9 +503,9 @@ The replays above use controlled firing lanes in UFO battles. For these captures
 
 **Yankes**, thank you for taking the shotgun behaviour apart with us and proposing the special-pellet count. Being able to give three pellets out of ten a payload comes directly from that suggestion.
 
-**Mumbles** ([mumble on the forum](https://openxcom.org/forum/index.php?topic=13299.0) · [mumblezmumblez on GitHub](https://github.com/mumblezmumblez)), thank you for starting the discussion, testing the builds and pushing for individual pellet effects. Your idea that repeated hits could bring down a pierced wall led to `pierceWallBreakChance`. The sounds, trails and impact flashes owe a great deal to your feedback.
+**Mumble** ([mumble on the forum](https://openxcom.org/forum/index.php?topic=13299.0) · [mumblezmumblez on GitHub](https://github.com/mumblezmumblez)), thank you for starting the discussion, testing the builds and pushing for individual pellet effects. Your idea that repeated hits could bring down a pierced wall led to `pierceWallBreakChance`. The sounds, trails and impact flashes owe a great deal to your feedback.
 
-**[pWWWa](https://github.com/pwwwa)**, thank you for sharing your [original piercing implementation and rules](https://github.com/pwwwa/oxce-brutal-ai-akimbo-test/blob/713bef7e3b98613d768293508ffd81d0ceebbc60/README.md#L48-L70). Your work on carrying a projectile through a hit with power to spare is the basis for this patch. OXCEjuice extends that approach to individual shotgun pellets.
+**[pWWWa](https://github.com/pwwwa)**, thank you for sharing your [original piercing implementation and rules](https://github.com/pwwwa/oxce-brutal-ai-akimbo-test/blob/713bef7e3b98613d768293508ffd81d0ceebbc60/README.md#L48-L70). Your work on carrying a projectile through a hit with power to spare is the basis for this patch. OXCEjuice extends that approach to individual shotgun pellets. Your [grouped flight loop](https://github.com/pwwwa/oxce-brutal-ai-akimbo-test/blob/6426db4df266c9f80f169156441215dbf3ae2181/src/Battlescape/ProjectileFlyBState.cpp#L1246) also inspired the single owner and shared contact processing in the [unified patch](UNIFIED.md).
 
 Thanks to the **OpenXcom** and **OpenXcom Extended** teams for the engine, and to everyone who shared saves and tested shots. Independent pellet flight came to this project from [OpenXcom3D (Oxce3D)](https://github.com/b0realis/OpenXcom3D).
 

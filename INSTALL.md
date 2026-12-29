@@ -1,13 +1,13 @@
 # Add shotgun flight or piercing to clean OXCE
 
-This guide builds **OpenXcom Extended 8.7.1** with independent shotgun flight,
+This guide builds **OpenXcom Extended 8.7.2** with independent shotgun flight,
 optional projectile piercing, or both. The game keeps its isometric view.
 No OpenXcom3D installation or save conversion is required.
 
 **Already building OXCE?** Put the `OXCEjuice` folder beside your clean checkout.
-If you are on the [tested revision](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782),
+If you are on the [tested revision](https://github.com/MeridianOXC/OpenXcom/commit/b98e252dac417ffed339aa76c0c2211a26bfe962),
 [apply the patch](#2-apply-the-patch) and rebuild your usual target.
-The [test mod](test-mod/ShotgunTest) is optional.
+The [test mod](test-mod/ShotgunTest) is optional. For OXCE 8.7.1, the [same patch](UNIFIED.md) also applies at `f0134ef`.
 
 **Starting with a downloaded game?** The patch changes C++ source. Copying it
 into `mods` cannot change an existing executable. Follow the steps below to
@@ -31,7 +31,7 @@ The last command should print nothing. If it lists changes, use a fresh clone
 so you can keep your existing work. Create a local branch at the tested revision.
 
 ```sh
-git checkout -b shotgun-test f0134ef8065799c7723953d64b565f7832bfd782
+git checkout -b shotgun-test b98e252dac417ffed339aa76c0c2211a26bfe962
 ```
 
 Your folders should now look like this. Keep the terminal in `OpenXcom` for
@@ -45,6 +45,7 @@ workspace/
 └── OXCEjuice/
     ├── shotgun.patch
     ├── piercing.patch
+    ├── unified-projectiles.patch
     └── test-mod/ShotgunTest/
 ```
 
@@ -54,6 +55,16 @@ Choose **one** block below and build once. Use a Git checkout so Git handles
 Windows project file line endings. The first command checks the source without
 changing it. If that check fails, stop. Reverse any older patch with the exact
 file originally applied, or start from a clean checkout.
+
+**Experimental 8 and upstream review**
+
+This [single patch](UNIFIED.md) includes shotgun and piercing support. Apply it
+alone on a fresh checkout. Skip the other three blocks.
+
+```sh
+git apply --check --whitespace=error-all ../OXCEjuice/unified-projectiles.patch
+git apply --whitespace=error-all ../OXCEjuice/unified-projectiles.patch
+```
 
 **Shotgun only**
 
@@ -69,7 +80,7 @@ git apply --check --whitespace=error-all ../OXCEjuice/piercing.patch
 git apply --whitespace=error-all ../OXCEjuice/piercing.patch
 ```
 
-**Both patches** (either order works)
+**Both independent patches** (either order works)
 
 ```sh
 git apply --check --whitespace=error-all ../OXCEjuice/shotgun.patch ../OXCEjuice/piercing.patch
@@ -84,9 +95,10 @@ git status --short
 ```
 
 `git diff --check` should print nothing. The shotgun patch changes the 20 files
-in this table. The piercing patch creates `src/Battlescape/ProjectilePenetration.h`
-and `.cpp`. They appear in `git status --short` as new files. Keep both when
-moving or committing the change. CMake and the Visual Studio project include them.
+in this table. The unified patch covers 27 files in total. Both the piercing
+and unified patches add `src/Battlescape/ProjectilePenetration.h` and `.cpp`.
+Keep these new files when moving or committing the change. CMake and the
+Visual Studio project include them.
 
 The optional [wall marks](PIERCING.md#keep-the-wall-standing) use the
 existing palette. There are no extra assets to install. Battles with marks
@@ -220,7 +232,9 @@ comparisons, see the [automated test instructions](tests/README.md).
 
 ## 5. Undo the patch
 
-Either patch can be removed first. To remove piercing, substitute
+For the unified preview, use `unified-projectiles.patch` in both commands below
+and reverse it once. For the independent versions, either patch can be removed
+first. To remove piercing, substitute
 `piercing.patch` in both commands below. To remove both, repeat with the other file.
 
 Keep the exact patch you applied. If the source files are still as patched,

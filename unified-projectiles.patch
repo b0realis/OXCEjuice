@@ -1,0 +1,4126 @@
+diff --git a/src/Battlescape/BattlescapeGame.cpp b/src/Battlescape/BattlescapeGame.cpp
+index b7e1111f3a097be5702c610eba9ca17c9cceb617..720a1b6cc2deb73ac0ea1401050d397d58d0b3e1 100644
+--- a/src/Battlescape/BattlescapeGame.cpp
++++ b/src/Battlescape/BattlescapeGame.cpp
+@@ -712,8 +712,9 @@ void BattlescapeGame::endTurn()
+  * @param attack This is needed for credits for the kill.
+  * @param hiddenExplosion Set to true for the explosions of UFO Power sources at start of battlescape.
+  * @param terrainExplosion Set to true for the explosions of terrain.
++ * @param shell Identifies kills that need the ordinary pellet's death animation.
+  */
+-void BattlescapeGame::checkForCasualties(const RuleDamageType *damageType, BattleActionAttack attack, bool hiddenExplosion, bool terrainExplosion)
++void BattlescapeGame::checkForCasualties(const RuleDamageType *damageType, BattleActionAttack attack, bool hiddenExplosion, bool terrainExplosion, const ShotgunAftermath *shell)
+ {
+ 	BattleUnit* origMurderer = attack.attacker;
+ 	// If the victim was killed by the murderer's death explosion, fetch who killed the murderer and make HIM the murderer!
+@@ -907,7 +908,12 @@ void BattlescapeGame::checkForCasualties(const RuleDamageType *damageType, Battl
+ 				}
+ 				if (damageType)
+ 				{
+-					statePushNext(new UnitDieBState(this, victim, damageType, noSound));
++					// An AP pellet can kill a survivor of the same shell's HE blast.
++					// Play the death for the killing hit, once, at shell completion.
++					const auto *fatalType = damageType;
++					if (shell && std::find(shell->normalKills.begin(), shell->normalKills.end(), victim) != shell->normalKills.end())
++						fatalType = attack.damage_item->getRules()->getShotgunNormalDamageType();
++					statePushNext(new UnitDieBState(this, victim, fatalType, noSound));
+ 				}
+ 				else
+ 				{
+diff --git a/src/Battlescape/BattlescapeGame.h b/src/Battlescape/BattlescapeGame.h
+index 7af613cc7239c217f0ca6ef66450b54dcc27c0a5..34c0919595ec1882db1fb2766e430bdfc79afa32 100644
+--- a/src/Battlescape/BattlescapeGame.h
++++ b/src/Battlescape/BattlescapeGame.h
+@@ -40,6 +40,13 @@ class InfoboxOKState;
+ class SoldierDiary;
+ class RuleSkill;
+ 
++/// Effects that wait for every pellet. A fresh record belongs to each shell in a burst.
++struct ShotgunAftermath
++{
++	std::vector<Position> spawnTiles; ///< One attempt per eligible impact. Repeated tiles are intentional.
++	std::vector<const BattleUnit*> normalKills; ///< Victims killed by an ordinary pellet with a damage override.
++};
++
+ enum BattleActionMove : char { BAM_NORMAL = 0, BAM_RUN = 1, BAM_STRAFE = 2, BAM_SNEAK = 3, BAM_MISSILE = 4 };
+ 
+ struct BattleActionCost : RuleItemUseCost
+@@ -187,7 +194,7 @@ public:
+ 	/// Sets state think interval.
+ 	void setStateInterval(Uint32 interval);
+ 	/// Checks for casualties in battle.
+-	void checkForCasualties(const RuleDamageType *damageType, BattleActionAttack attack, bool hiddenExplosion = false, bool terrainExplosion = false);
++	void checkForCasualties(const RuleDamageType *damageType, BattleActionAttack attack, bool hiddenExplosion = false, bool terrainExplosion = false, const ShotgunAftermath *shell = nullptr);
+ 	/// Checks reserved tu and energy.
+ 	bool checkReservedTU(BattleUnit *bu, int tu, int energy, bool justChecking = false);
+ 	/// Handles unit AI.
+diff --git a/src/Battlescape/ExplosionBState.cpp b/src/Battlescape/ExplosionBState.cpp
+index ff9973e6f3c310b3490d193d550848f784b3e7f7..f665de16a842107ec7c3e072c211c7313f93a1a9 100644
+--- a/src/Battlescape/ExplosionBState.cpp
++++ b/src/Battlescape/ExplosionBState.cpp
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "ExplosionBState.h"
++#include <limits>
+ #include "BattlescapeState.h"
+ #include "Explosion.h"
+ #include "TileEngine.h"
+@@ -54,6 +55,15 @@ ExplosionBState::ExplosionBState(BattlescapeGame *parent, LastPositions center,
+ 
+ }
+ 
++// A volley has already applied its direct hits and blasts. Only the normal
++// end-of-shot work remains, including any terrain chain reactions.
++ExplosionBState::ExplosionBState(BattlescapeGame *parent, BattleActionAttack attack, bool lowerWeapon, ShotgunAftermath shell)
++	: ExplosionBState(parent, Position(), attack, nullptr, lowerWeapon)
++{
++	_shell = std::move(shell);
++	_damageType = attack.damage_item->getRules()->getDamageType();
++}
++
+ /**
+  * Deletes the ExplosionBState.
+  */
+@@ -82,6 +92,12 @@ void ExplosionBState::optValue(int& oldValue, int newValue) const
+  */
+ void ExplosionBState::init()
+ {
++	if (_shell)
++	{
++		const auto *ammo = _attack.damage_item->getRules();
++		_parent->setStateInterval(pelletFrameInterval(ammo->getExplosionSpeed()));
++		return;
++	}
+ 	BattleType type = BT_NONE;
+ 	BattleActionType action = _attack.type;
+ 	const RuleItem* itemRule = 0;
+@@ -89,12 +105,20 @@ void ExplosionBState::init()
+ 	if (_attack.damage_item)
+ 	{
+ 		itemRule = _attack.damage_item->getRules();
++		if (_piercing == Piercing::Spent)
++		{
++			_damageType = itemRule->getDamageType();
++			return; // still process casualties, terrain and lowering the weapon
++		}
+ 		type = itemRule->getBattleType();
+ 
+-		_power = 0;
+ 		_hit = action == BA_HIT;
+ 		_psi = type == BT_PSIAMP && action != BA_USE && !_hit;
+-		if (_hit && type != BT_MELEE)
++		if (_piercing == Piercing::TerminalHit)
++		{
++			_damageType = itemRule->getDamageType(); // use the remaining impact power
++		}
++		else if (_hit && type != BT_MELEE)
+ 		{
+ 			_power += itemRule->getMeleeBonus(_attack);
+ 
+@@ -271,7 +295,9 @@ void ExplosionBState::init()
+ 	else
+ 	// create a bullet hit
+ 	{
+-		_parent->getSave()->getTileEngine()->hit(_attack, _center, _power, _damageType, range, _terrainMeleeTilePart);
++		// A piercing round already dealt its direct damage during flight.
++		if (_piercing == Piercing::None)
++			_parent->getSave()->getTileEngine()->hit(_attack, _center, _power, _damageType, range, _terrainMeleeTilePart);
+ 
+ 		_parent->setStateInterval(std::max(1, ((BattlescapeState::DEFAULT_ANIM_SPEED/2) - (10 * itemRule->getExplosionSpeed()))));
+ 		int anim = -1;
+@@ -379,28 +405,32 @@ void ExplosionBState::init()
+  */
+ void ExplosionBState::think()
+ {
+-	if (!_parent->getMap()->getBlastFlash())
+-	{
+-		if (_parent->getMap()->getExplosions()->empty())
+-			explode();
++	auto *map = _parent->getMap();
++	if (map->getBlastFlash())
++		return;
++	animateImpacts(map);
++	if (map->getExplosions()->empty())
++		explode();
++}
+ 
+-		for (auto iter = _parent->getMap()->getExplosions()->begin(); iter != _parent->getMap()->getExplosions()->end();)
++// Both states use the same interval. Widen before multiplying a mod's speed.
++int ExplosionBState::pelletFrameInterval(int speed)
++{
++	const auto ms = BattlescapeState::DEFAULT_ANIM_SPEED / 2 - 10LL * speed;
++	return std::clamp<long long>(ms, 1, std::numeric_limits<int>::max());
++}
++
++void ExplosionBState::animateImpacts(Map *map)
++{
++	auto &effects = *map->getExplosions();
++	for (auto it = effects.begin(); it != effects.end();)
++	{
++		if ((*it)->animate())
++			++it;
++		else
+ 		{
+-			Explosion* explosion = (*iter);
+-			if (!explosion->animate())
+-			{
+-				delete explosion;
+-				iter = _parent->getMap()->getExplosions()->erase(iter);
+-				if (_parent->getMap()->getExplosions()->empty())
+-				{
+-					explode();
+-					return;
+-				}
+-			}
+-			else
+-			{
+-				++iter;
+-			}
++			delete *it;
++			it = effects.erase(it);
+ 		}
+ 	}
+ }
+@@ -452,7 +482,7 @@ void ExplosionBState::explode()
+ 	}
+ 
+ 	// now check for new casualties
+-	_parent->checkForCasualties(_attack.damage_item ? _damageType : nullptr, _attack, false, terrainExplosion);
++	_parent->checkForCasualties(_attack.damage_item ? _damageType : nullptr, _attack, false, terrainExplosion, _shell ? &*_shell : nullptr);
+ 	// revive units if damage could give hp or reduce stun
+ 	_parent->getSave()->reviveUnconsciousUnits(true);
+ 	// if any unit get infected turn it to zombie
+@@ -469,6 +499,8 @@ void ExplosionBState::explode()
+ 		_parent->getSave()->removeItem(_attack.damage_item);
+ 	}
+ 
++	if (_piercing == Piercing::Spent)
++		_attack.damage_item = nullptr; // Nothing left to spawn after an exit or loss of power.
+ 	_parent->popState();
+ 
+ 	// check for terrain explosions
+@@ -480,16 +512,24 @@ void ExplosionBState::explode()
+ 		_parent->statePushFront(new ExplosionBState(_parent, p, BattleActionAttack{ BA_NONE, _attack.attacker, }, t, false, 0, _explosionCounter + 1));
+ 	}
+ 
+-	// Spawn a unit if the item does that
++	// Defer every pellet's spawn until all sibling hits and blasts are over.
++	// Use OXCE's usual placement, faction and chance rules for each attempt.
+ 	if (_attack.damage_item)
+ 	{
+-		_parent->spawnNewUnit(_attack, _before.toTile());
+-	}
+-
+-	// Spawn a item if the weapon does that
+-	if (_attack.damage_item)
+-	{
+-		_parent->spawnNewItem(_attack, _before.toTile());
++		auto spawn = [&](Position tile)
++		{
++			_parent->spawnNewUnit(_attack, tile);
++			_parent->spawnNewItem(_attack, tile);
++		};
++		if (_shell)
++		{
++			for (const auto &tile : _shell->spawnTiles)
++				spawn(tile);
++		}
++		else
++		{
++			spawn(_before.toTile());
++		}
+ 	}
+ }
+ 
+diff --git a/src/Battlescape/ExplosionBState.h b/src/Battlescape/ExplosionBState.h
+index c112ccbe85a0bea104fe2352d37932b76c0731f6..f03d22f28f6b77e43275f665338441c2a8f84f8d 100644
+--- a/src/Battlescape/ExplosionBState.h
++++ b/src/Battlescape/ExplosionBState.h
+@@ -19,6 +19,7 @@
+  */
+ #include "BattleState.h"
+ #include "Position.h"
++#include <optional>
+ 
+ namespace OpenXcom
+ {
+@@ -27,15 +28,21 @@ class BattlescapeGame;
+ class BattleUnit;
+ class BattleItem;
+ class Tile;
++class Map;
+ struct RuleDamageType;
+ 
+ /**
+- * Explosion state not only handles explosions, but also bullet impacts!
+- * Refactoring tip : ImpactBState.
++ * Play the impact and finish the attack. Ordinary shots resolve damage here.
++ * A piercing round arrives with its direct hits paid, while a shotgun shell
++ * has already resolved every hit and only needs its shared aftermath.
+  */
+ class ExplosionBState : public BattleState
+ {
+ private:
++	// Only a terminal hit with power left can deliver a payload. Both piercing
++	// outcomes still need the normal casualty and terrain explosion checks.
++	enum class Piercing { None, TerminalHit, Spent };
++	Piercing _piercing = Piercing::None;
+ 	int _explosionCounter;
+ 	int _terrainMeleeTilePart;
+ 	BattleActionAttack _attack;
+@@ -47,6 +54,7 @@ private:
+ 	int _radius;
+ 	int _range;
+ 	bool _areaOfEffect, _lowerWeapon, _hit, _psi;
++	std::optional<ShotgunAftermath> _shell; ///< Present once per volley, even if it spawned nothing.
+ 
+ 	/// Calculates the effects of the explosion.
+ 	void explode();
+@@ -55,6 +63,12 @@ private:
+ public:
+ 	/// Creates a new ExplosionBState class.
+ 	ExplosionBState(BattlescapeGame *parent, LastPositions center, BattleActionAttack attack, Tile *tile = 0, bool lowerWeapon = false, int range = 0, int explosionCounter = 0, int terrainMeleeTilePart = 0);
++	/// Finish casualties and spawning once for a shell whose impacts have already resolved.
++	ExplosionBState(BattlescapeGame *parent, BattleActionAttack attack, bool lowerWeapon, ShotgunAftermath shell);
++	/// Convert the ruleset speed to the tick interval shared with projectile flight.
++	static int pelletFrameInterval(int speed);
++	/// Advance active effects and remove only those that have finished.
++	static void animateImpacts(Map *map);
+ 	/// Cleans up the ExplosionBState.
+ 	~ExplosionBState();
+ 	/// Initializes the state.
+@@ -63,6 +77,13 @@ public:
+ 	void cancel() override;
+ 	/// Runs state functionality every cycle.
+ 	void think() override;
++	/// Keep the residual power. Leaving the map or spending it all suppresses the payload.
++	void finishPiercing(bool spent, int power, int radius)
++	{
++		_piercing = spent ? Piercing::Spent : Piercing::TerminalHit;
++		_power = power;
++		_radius = radius;
++	}
+ 
+ };
+ 
+diff --git a/src/Battlescape/Map.cpp b/src/Battlescape/Map.cpp
+index 3665cd1994f1260f94cc2e4cee12a9f098f400b4..14203a657f33e0d596e8a2483c014a97af8e30fc 100644
+--- a/src/Battlescape/Map.cpp
++++ b/src/Battlescape/Map.cpp
+@@ -52,6 +52,7 @@
+ #include "../Interface/NumberText.h"
+ #include "../Interface/Text.h"
+ #include "../fmath.h"
++#include <algorithm>
+ 
+ 
+ /*
+@@ -281,6 +282,7 @@ void Map::init()
+ 	_arrow->unlock();
+ 
+ 	_projectile = 0;
++	_pellets = nullptr;
+ 	if (_save->getDepth() == 0)
+ 	{
+ 		_projectileSet = _game->getMod()->getSurfaceSet("Projectiles");
+@@ -300,6 +302,22 @@ void Map::think()
+ 	_scrollKeyTimer->think(0, this);
+ 	_fadeTimer->think(0, this);
+ 	_obstacleTimer->think(0, this);
++
++	// The terrain timer can tick immediately after contact. Age each flash
++	// from its own impact instead, including while the last shot settles.
++	const Uint32 now = SDL_GetTicks();
++	for (auto &spark : _sparks)
++	{
++		if (!spark.active())
++			continue;
++		const Uint32 elapsed = now - spark.start;
++		const int frame = std::min<int>(spark.duration(), elapsed / SparkFrameMs);
++		if (spark.frame != frame)
++		{
++			spark.frame = frame;
++			invalidate();
++		}
++	}
+ }
+ 
+ /**
+@@ -326,39 +344,51 @@ void Map::draw()
+ 		ShaderScalar<Uint8>(Palette::blockOffset(0) + _bgColor)
+ 	);
+ 
+-	Tile *t;
+-
+-	_projectileInFOV = _save->getDebugMode();
+-	if (_projectile)
++	// Test each path separately. A pellet can enter sight while the round
++	// the camera follows is still hidden, or vice versa.
++	auto visible = [&](const Projectile &bullet)
+ 	{
+-		t = _save->getTile(_projectile->getPosition(0).toTile());
+-		if (_save->getSide() == FACTION_PLAYER || (t && t->getVisible()))
+-		{
+-			_projectileInFOV = true;
+-		}
+-	}
+-	_explosionInFOV = _save->getDebugMode();
+-	if (!_explosions.empty())
++		const auto *at = _save->getTile(bullet.getPosition().toTile());
++		return _save->getDebugMode() || _save->getSide() == FACTION_PLAYER || (at && at->getVisible());
++	};
++	_projectileInFOV = _projectile && visible(*_projectile);
++	auto &pellets = _visibleTrails;
++	pellets.clear();
++	if (_pellets)
+ 	{
+-		for (auto* explosion : _explosions)
++		pellets.reserve(_pellets->size());
++		for (const auto &pellet : *_pellets)
+ 		{
+-			if (explosion->isBig())
++			if (pellet.path.get() == _projectile)
+ 			{
+-				_explosionInFOV = true;
+-				break;
+-			}
+-			t = _save->getTile(explosion->getPosition().toTile());
+-			if (t && t->getVisible())
+-			{
+-				_explosionInFOV = true;
+-				break;
++				// Draw the camera path separately, and only while it is in flight.
++				_projectileInFOV = _projectileInFOV && !pellet.landed;
++				continue;
+ 			}
++			if (pellet.landed || !visible(*pellet.path))
++				continue;
++
++			// A tight group can share a trail for several frames. Only merge
++			// consecutive identical draws so overlapping colours keep their order.
++			if (!pellets.empty() && pellets.back().matches(*pellet.path))
++				continue;
++
++			// A straight trail can only touch columns between its two ends.
++			const Position head = pellet.path->getPosition(1).toTile();
++			const Position tail = pellet.path->getPosition(2 - BULLET_SPRITES).toTile();
++			pellets.push_back({pellet.path.get(),
++			                   std::min(head.x, tail.x), std::max(head.x, tail.x),
++			                   std::min(head.y, tail.y), std::max(head.y, tail.y)});
+ 		}
+ 	}
++	_explosionInFOV = _save->getDebugMode() || std::any_of(_explosions.begin(), _explosions.end(),
++		[this](const Explosion *effect) { return isImpactVisible(effect); });
+ 
+-	if ((_save->getSelectedUnit() && _save->getSelectedUnit()->getVisible()) || _unitDying || _save->getSide() == FACTION_PLAYER || _save->getDebugMode() || _projectileInFOV || _explosionInFOV)
++	if ((_save->getSelectedUnit() && _save->getSelectedUnit()->getVisible())
++		|| _unitDying || _save->getSide() == FACTION_PLAYER || _save->getDebugMode()
++		|| _projectileInFOV || !pellets.empty() || _explosionInFOV)
+ 	{
+-		drawTerrain(this);
++		drawTerrain(this, pellets);
+ 	}
+ 	else
+ 	{
+@@ -729,12 +759,66 @@ void Map::drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Posit
+ 	unitSprite.draw(bu, part, tileScreenPosition.x + offsets.ScreenOffset.x, tileScreenPosition.y + offsets.ScreenOffset.y, shade, mask, _isAltPressed && !_isCtrlPressed);
+ }
+ 
++// Preserve OXCE's large explosion display. Check each small impact in its own tile.
++bool Map::isImpactVisible(const Explosion *effect) const
++{
++	if (effect->isBig() || _save->getDebugMode())
++		return true;
++	const auto *tile = _save->getTile(effect->getPosition().toTile());
++	return tile && tile->getVisible();
++}
++
++// Identical trails can share one draw without merging their simulated paths.
++bool Map::PelletTrail::matches(const Projectile &other) const
++{
++	if (path->getParticle(0) != other.getParticle(0) || path->isReversed() != other.isReversed())
++		return false;
++	// Equal endpoints alone do not guarantee the same intermediate voxels.
++	for (int i = 0; i < BULLET_SPRITES; ++i)
++		if (path->getPosition(1 - i) != other.getPosition(1 - i))
++			return false;
++	return true;
++}
++
++/** Draw a bullet and its shadow in the same tile order as the scenery. */
++void Map::drawBullet(Surface *surface, const Projectile &bullet, int x, int y, int z)
++{
++	for (int part = 0; part < BULLET_SPRITES; ++part)
++	{
++		const int i = bullet.isReversed() ? BULLET_SPRITES - 1 - part : part;
++		const Position pos = bullet.getPosition(1 - i);
++		const Position tile = pos.toTile();
++		if (tile.x != x || tile.y != y || tile.z < z)
++			continue;
++
++		SurfaceRaw<const Uint8> sprite = _projectileSet->getFrame(bullet.getParticle(i));
++		if (!sprite)
++			continue;
++
++		auto draw = [&](const Position &voxel, int shade)
++		{
++			if (voxel.z / Position::TileZ == z && _save->getTileEngine()->isVoxelVisible(voxel))
++			{
++				Position screen;
++				_camera->convertVoxelToScreen(voxel, &screen);
++				Surface::blitRaw(surface, sprite, screen.x - sprite.getWidth() / 2,
++				                 screen.y - sprite.getHeight() / 2, shade, false, _nvColor);
++			}
++		};
++		Position shadow = pos;
++		shadow.z = _save->getTileEngine()->castedShade(pos);
++		draw(shadow, 16);
++		draw(pos, 0);
++	}
++}
++
+ /**
+  * Draw the terrain.
+  * Keep this function as optimised as possible. It's big to minimise overhead of function calls.
+  * @param surface The surface to draw on.
++ * @param pellets Visible trails other than the projectile followed by the camera.
+  */
+-void Map::drawTerrain(Surface *surface)
++void Map::drawTerrain(Surface *surface, const std::vector<PelletTrail> &pellets)
+ {
+ 	_isAltPressed = _game->isAltPressed(true);
+ 	_isCtrlPressed = _game->isCtrlPressed(true);
+@@ -744,6 +828,15 @@ void Map::drawTerrain(Surface *surface)
+ 	int beginX = 0, endX = _save->getMapSizeX() - 1;
+ 	int beginY = 0, endY = _save->getMapSizeY() - 1;
+ 	int beginZ = 0, endZ = _save->getMapSizeZ() - 1;
++	// Reject tiles outside the whole volley before testing individual trails.
++	int minX = endX + 1, maxX = -1, minY = endY + 1, maxY = -1;
++	for (const auto &trail : pellets)
++	{
++		minX = std::min(minX, trail.minX);
++		maxX = std::max(maxX, trail.maxX);
++		minY = std::min(minY, trail.minY);
++		maxY = std::max(maxY, trail.maxY);
++	}
+ 	Position mapPosition, screenPosition, bulletPositionScreen, movingUnitPosition;
+ 	int bulletLowX=16000, bulletLowY=16000, bulletLowZ=16000, bulletHighX=0, bulletHighY=0, bulletHighZ=0;
+ 	int dummy;
+@@ -758,24 +851,19 @@ void Map::drawTerrain(Surface *surface)
+ 
+ 	NumberText *_numWaypid = 0;
+ 
+-	// if we got bullet, get the highest x and y tiles to draw it on
+-	if (_projectile && _explosions.empty())
++	// Early pellet hits can animate while the camera projectile is still moving.
++	if (_projectile && (_explosions.empty() || _pellets))
+ 	{
+ 		int part = _projectile->getItem() ? 0 : BULLET_SPRITES-1;
+ 		for (int i = 0; i <= part; ++i)
+ 		{
+-			if (_projectile->getPosition(1-i).x < bulletLowX)
+-				bulletLowX = _projectile->getPosition(1-i).x;
+-			if (_projectile->getPosition(1-i).y < bulletLowY)
+-				bulletLowY = _projectile->getPosition(1-i).y;
+-			if (_projectile->getPosition(1-i).z < bulletLowZ)
+-				bulletLowZ = _projectile->getPosition(1-i).z;
+-			if (_projectile->getPosition(1-i).x > bulletHighX)
+-				bulletHighX = _projectile->getPosition(1-i).x;
+-			if (_projectile->getPosition(1-i).y > bulletHighY)
+-				bulletHighY = _projectile->getPosition(1-i).y;
+-			if (_projectile->getPosition(1-i).z > bulletHighZ)
+-				bulletHighZ = _projectile->getPosition(1-i).z;
++			const Position point = _projectile->getPosition(1 - i);
++			bulletLowX = std::min<int>(bulletLowX, point.x);
++			bulletLowY = std::min<int>(bulletLowY, point.y);
++			bulletLowZ = std::min<int>(bulletLowZ, point.z);
++			bulletHighX = std::max<int>(bulletHighX, point.x);
++			bulletHighY = std::max<int>(bulletHighY, point.y);
++			bulletHighZ = std::max<int>(bulletHighZ, point.z);
+ 		}
+ 		// divide by 16 to go from voxel to tile position
+ 		bulletLowX = bulletLowX / 16;
+@@ -995,26 +1083,8 @@ void Map::drawTerrain(Surface *surface)
+ 
+ 					// Draw walls
+ 					{
+-						// Draw west wall
+-						tmpSurface = tile->getSprite(O_WESTWALL);
+-						if (tmpSurface)
+-						{
+-							int wallShade = getWallShade(O_WESTWALL, tile);
+-							if (tile->getObstacle(O_WESTWALL))
+-								Surface::blitRaw(surface, tmpSurface, screenPosition.x, screenPosition.y - tile->getYOffset(O_WESTWALL), obstacleShade, false, _nvColor);
+-							else
+-								Surface::blitRaw(surface, tmpSurface, screenPosition.x, screenPosition.y - tile->getYOffset(O_WESTWALL), wallShade, false, _nvColor);
+-						}
+-						// Draw north wall
+-						tmpSurface = tile->getSprite(O_NORTHWALL);
+-						if (tmpSurface)
+-						{
+-							int wallShade = getWallShade(O_NORTHWALL, tile);
+-							if (tile->getObstacle(O_NORTHWALL))
+-								Surface::blitRaw(surface, tmpSurface, screenPosition.x, screenPosition.y - tile->getYOffset(O_NORTHWALL), obstacleShade, bool(tile->getSprite(O_WESTWALL)), _nvColor);
+-							else
+-								Surface::blitRaw(surface, tmpSurface, screenPosition.x, screenPosition.y - tile->getYOffset(O_NORTHWALL), wallShade, bool(tile->getSprite(O_WESTWALL)), _nvColor);
+-						}
++						drawWall(surface, tile, screenPosition, O_WESTWALL, obstacleShade, false);
++						drawWall(surface, tile, screenPosition, O_NORTHWALL, obstacleShade, bool(tile->getSprite(O_WESTWALL)));
+ 						// Draw object
+ 						tmpSurface = tile->getSprite(O_OBJECT);
+ 						if (tmpSurface)
+@@ -1117,55 +1187,17 @@ void Map::drawTerrain(Surface *surface)
+ 								);
+ 							}
+ 						}
+-						else
++						else if (itX >= bulletLowX && itX <= bulletHighX && itY >= bulletLowY && itY <= bulletHighY)
+ 						{
+-							// draw bullet on the correct tile
+-							if (itX >= bulletLowX && itX <= bulletHighX && itY >= bulletLowY && itY <= bulletHighY)
+-							{
+-								int begin = 0;
+-								int end = BULLET_SPRITES;
+-								int direction = 1;
+-								if (_projectile->isReversed())
+-								{
+-									begin = BULLET_SPRITES - 1;
+-									end = -1;
+-									direction = -1;
+-								}
+-
+-								for (int i = begin; i != end; i += direction)
+-								{
+-									tmpSurface = _projectileSet->getFrame(_projectile->getParticle(i));
+-									if (tmpSurface)
+-									{
+-										Position voxelPos = _projectile->getPosition(1-i);
+-										// draw shadow on the floor
+-										voxelPos.z = _save->getTileEngine()->castedShade(voxelPos);
+-										if (voxelPos.x / 16 == itX &&
+-											voxelPos.y / 16 == itY &&
+-											voxelPos.z / 24 == itZ &&
+-											_save->getTileEngine()->isVoxelVisible(voxelPos))
+-										{
+-											_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
+-											bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
+-											bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
+-											Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 16, false, _nvColor);
+-										}
+-
+-										// draw bullet itself
+-										voxelPos = _projectile->getPosition(1-i);
+-										if (voxelPos.x / 16 == itX &&
+-											voxelPos.y / 16 == itY &&
+-											voxelPos.z / 24 == itZ &&
+-											_save->getTileEngine()->isVoxelVisible(voxelPos))
+-										{
+-											_camera->convertVoxelToScreen(voxelPos, &bulletPositionScreen);
+-											bulletPositionScreen.x -= tmpSurface.getWidth() / 2;
+-											bulletPositionScreen.y -= tmpSurface.getHeight() / 2;
+-											Surface::blitRaw(surface, tmpSurface, bulletPositionScreen.x, bulletPositionScreen.y, 0, false, _nvColor);
+-										}
+-									}
+-								}
+-							}
++							drawBullet(surface, *_projectile, itX, itY, itZ);
++						}
++					}
++					if (itX >= minX && itX <= maxX && itY >= minY && itY <= maxY)
++					{
++						for (const auto &trail : pellets)
++						{
++							if (itX >= trail.minX && itX <= trail.maxX && itY >= trail.minY && itY <= trail.maxY)
++								drawBullet(surface, *trail.path, itX, itY, itZ);
+ 						}
+ 					}
+ 
+@@ -1811,6 +1843,9 @@ void Map::drawTerrain(Surface *surface)
+ 		{
+ 			for (const auto* explosion : _explosions)
+ 			{
++				// A volley can straddle the edge of the squad's sight.
++				if (!isImpactVisible(explosion))
++					continue;
+ 				_camera->convertVoxelToScreen(explosion->getPosition(), &bulletPositionScreen);
+ 				if (explosion->isBig())
+ 				{
+@@ -1834,9 +1869,185 @@ void Map::drawTerrain(Surface *surface)
+ 		}
+ 	}
+ 
++	// Recheck sight on redraw, even while a flash is fading.
++	for (const auto &spark : _sparks)
++	{
++		if (!spark.active() || spark.point.toTile().z != _camera->getViewLevel())
++			continue;
++		const auto *sparkTile = _save->getTile(spark.point.toTile());
++		if (!sparkTile || !sparkTile->getVisible())
++			continue;
++		Position pos;
++		_camera->convertVoxelToScreen(spark.point, &pos);
++		spark.draw(surface, pos);
++	}
+ 	surface->unlock();
+ }
+ 
++// Paint marks as part of the wall, behind foreground objects, units and
++// smoke. Never edit the shared terrain sprite.
++void Map::drawWall(Surface *surface, Tile *tile, Position origin, TilePart face, int obstacleShade, bool half)
++{
++	const auto sprite = tile->getSprite(face);
++	if (!sprite)
++		return;
++	const int shade = tile->getObstacle(face) ? obstacleShade : getWallShade(face, tile);
++	const int top = origin.y - tile->getYOffset(face);
++	Surface::blitRaw(surface, sprite, origin.x, top, shade, half, _nvColor);
++	if (!tile->getVisible() || shade >= 15)
++		return;
++	const auto *marks = _save->getWallMarks(tile->getPosition(), face);
++	if (!marks)
++		return;
++
++	// Stay inside the painted face, including cutouts and half walls.
++	auto dot = [&](int x, int y, int delta)
++	{
++		const int u = x - origin.x, v = y - top;
++		if (u < (half ? sprite.getWidth() / 2 : 0) || u >= sprite.getWidth()
++			|| v < 0 || v >= sprite.getHeight() || !sprite.getBuffer()[v * sprite.getPitch() + u])
++			return;
++		const int color = surface->getPixel(x, y);
++		const int intensity = std::clamp((color & 15) + delta, 1, 15);
++		surface->setPixel(x, y, (color & 0xf0) + intensity);
++	};
++	for (const auto &[voxel, beam] : *marks)
++	{
++		if (voxel.toTile() != tile->getPosition())
++			continue;
++		Position pos;
++		_camera->convertVoxelToScreen(voxel, &pos);
++		// A slug chips one bright edge. A beam chars the whole rim.
++		dot(pos.x, pos.y, 15);
++		dot(pos.x - 1, pos.y, beam ? 5 : -3);
++		dot(pos.x, pos.y + 1, beam ? 6 : 3);
++		if (beam)
++		{
++			dot(pos.x + 1, pos.y, 4);
++			dot(pos.x, pos.y - 1, 5);
++		}
++	}
++}
++
++// Draw the current flash in screen space. Only persistent marks belong to the save.
++void Map::Spark::draw(Surface *surface, Position pos) const
++{
++	// Use only the original yellow-to-brown palette ramp. No combat RNG.
++	auto dot = [&](int x, int y, int shade)
++	{
++		surface->setPixel(pos.x + x, pos.y + y, Palette::blockOffset(1) + shade);
++	};
++	if (type == SparkType::Entry)
++	{
++		// Keep unit and floor hits small.
++		dot(0, 0, 1 + frame * 3);
++		if (!frame)
++		{
++			dot(-1, 0, 4);
++			dot(0, -1, 4);
++		}
++		return;
++	}
++	// Hold the gold highlights for the first half, then cool to ochre.
++	constexpr int fade[WallFrames] = {0, 0, 0, 1, 3, 6};
++	const int shadeOffset = fade[frame];
++	if (type == SparkType::Exit)
++	{
++		// Rotate three short streaks into the outgoing shot's direction.
++		auto fleck = [&](int along, int across, int shade)
++		{
++			dot((along * dx - across * dy) / DirectionScale,
++			    (along * dy + across * dx) / DirectionScale, shadeOffset + shade);
++		};
++		const int reach = 2 + 2 * frame;
++		fleck(reach, 0, 0);
++		fleck(reach - 1, 0, 3);
++		fleck(reach - 2, -2 - frame, 4);
++		fleck(reach - 1, -2 - frame, 1);
++		fleck(1 + frame, 2 + frame, 0);
++		fleck(1 + frame, 1 + frame, 4);
++		if (!frame)
++			dot(0, 0, 1);
++		return;
++	}
++
++	// Rotate a quarter of the rim. Digits are palette shades, spaces let
++	// the wall show through as the hot centre opens into broken arcs.
++	static constexpr char rim[WallFrames][7][8] = {
++		{"0013", "013", "131", "3"},
++		{"0 013", "  02", "003", "12", "3"},
++		{"   01", "  502", "  21", " 01  2", "1    4"},
++		{"    20", "    10", "   41", "   2", " 02", "1"},
++		{"     2", "     01", "    20", "", " 4  1", " 01"},
++		{"", "      3", "      1", "", "    2", " 4", " 01"}
++	};
++	for (int y = 0; y < 7; ++y)
++	{
++		const char *row = rim[frame][y];
++		for (int x = 0; row[x]; ++x)
++		{
++			if (row[x] == ' ')
++				continue;
++			const int shade = shadeOffset + (row[x] - '0');
++			dot(x, y, shade);
++			dot(-y, x, shade);
++			dot(-x, -y, shade);
++			dot(y, -x, shade);
++		}
++	}
++	if (type == SparkType::Breach)
++	{
++		// A broken panel throws larger fragments in falling arcs.
++		const int spread = 2 + 2 * frame;
++		const int fall = frame * (frame - 1) / 2;
++		for (int side : {-1, 1})
++		{
++			const int y = fall - 2 + side * frame / 2;
++			dot(side * spread, y, shadeOffset + 1);
++			dot(side * (spread - 1), y + 1, shadeOffset + 4);
++			dot(side * spread, y + 1, shadeOffset + 9);
++			dot(side * (frame + 2), 3 + fall, shadeOffset + 1);
++			dot(side * (frame + 3), 3 + fall, shadeOffset + 5);
++			dot(side * (frame + 2), 4 + fall, shadeOffset + 8);
++		}
++		if (!frame)
++			dot(0, 0, 1);
++	}
++}
++
++// A hidden contact produces neither a flash nor the sound gated by this result.
++bool Map::addPiercingSpark(Position point, SparkType type, Position travel)
++{
++	const auto *tile = _save->getTile(point.toTile());
++	if (!tile || !tile->getVisible())
++		return false;
++
++	// Cluster nearby pellet flashes without restarting their clocks. Never
++	// combine across tiles, where visibility can change independently.
++	const Uint32 now = SDL_GetTicks();
++	for (const auto &spark : _sparks)
++	{
++		if (spark.type == type && spark.active() && now - spark.start < 2 * SparkFrameMs
++			&& spark.point.toTile() == point.toTile() && Position::distanceSq(spark.point, point) <= 16)
++			return true;
++	}
++
++	auto &spark = _sparks[_nextSpark];
++	spark = {point, now, 0, type};
++	if (type == SparkType::Exit)
++	{
++		// Project the flight vector once using the map's 2:1 isometric axes.
++		const int x = 2 * (travel.x - travel.y);
++		const int y = travel.x + travel.y - 2 * travel.z;
++		const int length = std::max(std::abs(x), std::abs(y));
++		spark.dx = length ? Spark::DirectionScale * x / length : 0;
++		spark.dy = length ? Spark::DirectionScale * y / length : -Spark::DirectionScale;
++	}
++	_nextSpark = (_nextSpark + 1) % MaxSparks;
++	invalidate();
++	return true;
++}
++
+ /**
+  * Handles mouse presses on the map.
+  * @param action Pointer to an action.
+@@ -2324,11 +2535,15 @@ CursorType Map::getCursorType() const
+ }
+ 
+ /**
+- * Puts a projectile sprite on the map.
+- * @param projectile Projectile to place.
++ * Borrow the camera subject and optional group from the flight state.
++ * Clear cached trails whenever their owning discharge changes.
++ * @param projectile Camera subject, or null when the discharge finishes.
++ * @param pellets All paths for a volley, including the camera subject.
+  */
+-void Map::setProjectile(Projectile *projectile)
++void Map::setProjectile(Projectile *projectile, const std::vector<ProjectileRound> *pellets)
+ {
++	_visibleTrails.clear();
++	_pellets = pellets;
+ 	_projectile = projectile;
+ 	if (projectile && Options::battleSmoothCamera)
+ 	{
+diff --git a/src/Battlescape/Map.h b/src/Battlescape/Map.h
+index 0fdf2ca164bf05d3e4fd93e07e3e5929354e04c8..c4a03b90258fc1253dbc253188b49df33bae1282 100644
+--- a/src/Battlescape/Map.h
++++ b/src/Battlescape/Map.h
+@@ -33,6 +33,7 @@ class Surface;
+ class SurfaceSet;
+ class BattleUnit;
+ class Projectile;
++struct ProjectileRound;
+ class Explosion;
+ class BattlescapeMessage;
+ class Camera;
+@@ -59,6 +60,9 @@ struct UnitWalkingOffset
+  */
+ class Map : public InteractiveSurface
+ {
++public:
++	/// Entry and exit show travel. Breach and puncture distinguish a broken wall from a retained one.
++	enum class SparkType { Entry, Exit, Breach, Puncture };
+ private:
+ 	static const int SCROLL_INTERVAL = 15;
+ 	static const int FADE_INTERVAL = 23;
+@@ -71,6 +75,26 @@ private:
+ 	bool _nightVisionOn;
+ 	int _debugVisionMode;
+ 	int _nvColor;
++	// Short flashes never enter the explosion queue or move the camera.
++	static constexpr Uint32 SparkFrameMs = 32;
++	struct Spark
++	{
++		Position point;    ///< World voxel, reprojected as the camera moves.
++		Uint32 start = 0;  ///< Milliseconds at first contact, shared by a cluster.
++		static constexpr int WallFrames = 6;
++		static constexpr int DirectionScale = 8; ///< Fixed-point scale for projected exit streaks.
++		int frame = WallFrames; // inactive until the first contact
++		SparkType type = SparkType::Entry;
++		int dx = 0, dy = 0; ///< Projected exit direction, normalised by the longer axis.
++		int duration() const { return type == SparkType::Entry ? 4 : WallFrames; }
++		void draw(Surface *surface, Position pos) const;
++		bool active() const { return frame < duration(); }
++	};
++	// A fixed ring bounds rendering work even for very large pellet counts.
++	static constexpr int MaxSparks = 16;
++	Spark _sparks[MaxSparks];
++	int _nextSpark = 0;
++	void drawWall(Surface *surface, Tile *tile, Position origin, TilePart face, int obstacleShade, bool half);
+ 	Game *_game;
+ 	SavedBattleGame *_save;
+ 	bool _isTFTD;
+@@ -88,6 +112,7 @@ private:
+ 	int _cacheHasLOS; // -1 = unknown, 0 = no LOS, 1 = has LOS
+ 	int _animFrame;
+ 	Projectile *_projectile;
++	const std::vector<ProjectileRound> *_pellets = nullptr; ///< Borrowed until the flight state detaches.
+ 	bool _followProjectile;
+ 	bool _projectileInFOV;
+ 	std::list<Explosion *> _explosions;
+@@ -105,7 +130,18 @@ private:
+ 	SurfaceSet *_projectileSet;
+ 
+ 	void drawUnit(UnitSprite &unitSprite, Tile *unitTile, Tile *currTile, Position tileScreenPosition, bool topLayer, BattleUnit* movingUnit = nullptr);
+-	void drawTerrain(Surface *surface);
++	// One visible trail and the inclusive bounds of the tile columns it can
++	// touch. The shadow can lie on any level beneath those columns.
++	struct PelletTrail
++	{
++		const Projectile *path;
++		int minX, maxX, minY, maxY;
++		bool matches(const Projectile &other) const;
++	};
++	std::vector<PelletTrail> _visibleTrails; // scratch storage reused across frames
++	bool isImpactVisible(const Explosion *effect) const;
++	void drawTerrain(Surface *surface, const std::vector<PelletTrail> &pellets);
++	void drawBullet(Surface *surface, const Projectile &bullet, int x, int y, int z);
+ 	int getTerrainLevel(const Position& pos, int size) const;
+ 	int getWallShade(TilePart part, Tile* tileFrot);
+ 	int _iconHeight, _iconWidth, _messageColor;
+@@ -152,7 +188,7 @@ public:
+ 	CursorType getCursorType() const;
+ 
+ 	/// Sets projectile.
+-	void setProjectile(Projectile *projectile);
++	void setProjectile(Projectile *projectile, const std::vector<ProjectileRound> *pellets = nullptr);
+ 	/// Gets projectile.
+ 	Projectile *getProjectile() const;
+ 	/// Sets follow projectile flag.
+@@ -165,6 +201,8 @@ public:
+ 	bool isCtrlPressed() const { return _isCtrlPressed; }
+ 	/// Add new vapor particle.
+ 	void addVaporParticle(Position pos, Particle particle);
++	/// Queue a visible entry or exit flash. Returns false outside squad sight.
++	bool addPiercingSpark(Position point, SparkType type, Position travel = {});
+ 	/// Get all vapor for tile.
+ 	Collections::Range<const Particle*> getVaporParticle(const Tile* tile, int topLayer) const;
+ 	/// Gets explosion set.
+diff --git a/src/Battlescape/Projectile.cpp b/src/Battlescape/Projectile.cpp
+index 7f7697c1d663cc782245ff3abf1064d9f0253c8a..e3e2ddafe20568fb44f36623a19171492cd410a9 100644
+--- a/src/Battlescape/Projectile.cpp
++++ b/src/Battlescape/Projectile.cpp
+@@ -17,6 +17,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include "Projectile.h"
++#include <climits>
+ #include "TileEngine.h"
+ #include "Map.h"
+ #include "Camera.h"
+@@ -37,7 +38,7 @@ namespace OpenXcom
+ {
+ 
+ /**
+- * Sets up a UnitSprite with the specified size and position.
++ * Sets up a projectile for one path in a discharge.
+  * @param mod Pointer to mod.
+  * @param save Pointer to battle savegame.
+  * @param action An action.
+@@ -54,6 +55,9 @@ Projectile::Projectile(Mod *mod, SavedBattleGame *save, BattleAction action, Pos
+ 		if (_action.type != BA_THROW)
+ 		{
+ 			assert(_ammo && "missing ammo for Projectile");
++			// Shotgun paths receive their budgets at discharge, by launch index.
++			if (_ammo->getRules()->getPierceType() && !_ammo->getRules()->getShotgunPellets())
++				piercing = std::make_unique<ProjectilePenetration>();
+ 
+ 			// try to get all the required info from the ammo
+ 			_bulletSprite = _ammo->getRules()->getBulletSprite();
+@@ -201,7 +205,9 @@ int Projectile::calculateTrajectory(double accuracy, const Position& originVoxel
+ 	applyAccuracy(originVoxel, &_targetVoxel, accuracy, false, extendLine);
+ 
+ 	// finally do a line calculation and store this trajectory.
+-	return _save->getTileEngine()->calculateLineVoxel(originVoxel, _targetVoxel, true, &_trajectory, bu);
++	if (piercing)
++		piercing->beginLeg(_save->geometryRevision());
++	return _save->getTileEngine()->calculateLineVoxel(originVoxel, _targetVoxel, true, &_trajectory, bu, nullptr, false, piercing.get());
+ }
+ 
+ /**
+@@ -283,6 +289,12 @@ int Projectile::calculateThrow(double accuracy)
+ 	}
+ 	if (!forced && test == V_OUTOFBOUNDS) return test; //no line of fire
+ 
++	// Ctrl sets the target above. Stock then reports a synthetic object hit.
++	// Independent pellets need the actual contact for damage and kill credit,
++	// including a miss or a unit hit on the far side of a wall.
++	if (_pelletFlight)
++		forced = false;
++
+ 	test = V_OUTOFBOUNDS;
+ 	int tries = 0;
+ 	// finally do a line calculation and store this trajectory, make sure it's valid.
+@@ -300,12 +312,25 @@ int Projectile::calculateThrow(double accuracy)
+ 		else
+ 		{
+ 			applyAccuracy(originVoxel, &targetVoxel, accuracy, true, false); //arcing shot deviation
++			_pelletTarget = targetVoxel;
++			_pelletCurvature = curvature;
+ 			deltas = Position(0,0,0);
+ 		}
+ 
+-
+-		test = _save->getTileEngine()->calculateParabolaVoxel(originVoxel, targetVoxel, true, &_trajectory, _action.actor, curvature, deltas);
+-		if (forced) return O_OBJECT; //fake hit
++		if (piercing)
++			piercing->beginLeg(_save->geometryRevision());
++		test = _save->getTileEngine()->calculateParabolaVoxel(originVoxel, targetVoxel, true, &_trajectory, _action.actor, curvature, deltas, piercing.get());
++		// Deviation can bring the target back to the muzzle. Retry before
++		// reading an endpoint. Measure a lone arc for distance-based rechecks.
++		if (_trajectory.empty())
++		{
++			test = V_OUTOFBOUNDS;
++			continue;
++		}
++		if (piercing && !_pelletFlight)
++			measureArc();
++		if (forced && !piercing)
++			return O_OBJECT; //fake hit
+ 		Position endPoint = getPositionFromEnd(_trajectory, ItemDropVoxelOffset).toTile();
+ 		Tile *endTile = _save->getTile(endPoint);
+ 		// check if the item would land on a tile with a blocking object
+@@ -478,6 +503,15 @@ void Projectile::applyAccuracy(Position origin, Position *target, double accurac
+ 	}
+ }
+ 
++// Keep OXCE's range calculation, including the length of diagonal steps.
++float Projectile::getPathLength() const
++{
++	float distance = 0;
++	for (size_t i = 1; i < _trajectory.size(); ++i)
++		distance += TileEngine::trajectoryStepSize(_trajectory, i);
++	return distance;
++}
++
+ /**
+  * Moves further in the trajectory.
+  * @return false if the trajectory is finished - no new position exists in the trajectory.
+@@ -485,33 +519,76 @@ void Projectile::applyAccuracy(Position origin, Position *target, double accurac
+ bool Projectile::move()
+ {
+ 	if (_position == 0)
+-	{
+-		_distanceMax = 0;
+-		for (std::size_t i = 0; i < _trajectory.size(); ++i)
+-		{
+-			_distanceMax += TileEngine::trajectoryStepSize(_trajectory, i);
+-		}
+-	}
++		_distanceMax = getPathLength();
+ 
+-	for (int i = 0; i < _speed; ++i)
++	// The same flight can span several contacts and guided waypoints.
++	// Skip playback, keeping every collision check in travel order.
++	_stepsLeft = piercing && piercing->skipping() ? INT_MAX : _speed;
++	return moveRemaining();
++}
++
++// A crossing resumes within this tick. Return false at the next contact
++// so the caller can resolve it before consuming any remaining steps.
++bool Projectile::moveRemaining()
++{
++	// A lone path checks the map revision here. Grouped paths do this
++	// together between equal-distance impacts in ProjectileFlyBState.
++	if (piercing)
++		piercing->recheck(*this);
++	while (_stepsLeft > 0)
+ 	{
+-		_position++;
+-		if (_position == _trajectory.size())
+-		{
+-			_position--;
++		if (_position + 1 >= _trajectory.size())
+ 			return false;
++		++_position;
++		--_stepsLeft;
++		if (piercing)
++		{
++			// A direct hit ends with the impact voxel twice. Process both
++			// samples for range and vapour, but charge only one movement step.
++			if (_position + 2 == _trajectory.size() && _trajectory[_position] == _trajectory.back())
++				++_stepsLeft;
+ 		}
+-
+ 		_distance += TileEngine::trajectoryStepSize(_trajectory, _position);
+ 
+-		if (_vaporColor != -1 && _ammo && _action.type != BA_THROW)
+-		{
++		if (_vaporColor != -1 && _ammo && _action.type != BA_THROW && _vaporDensity >= 0)
+ 			addVaporCloud();
+-		}
++		if (piercing && _position + 1 == _trajectory.size())
++			return false;
+ 	}
+ 	return true;
+ }
+ 
++// Move only the trail. The simulation reads the endpoint even if playback skips it.
++void Projectile::advancePellet(double distanceSq)
++{
++	const bool atImpact = distanceSq >= contactDistanceSq();
++	// A bare trail can jump to its endpoint. Vapour scripts need the
++	// intermediate samples as well, even when the player skips the flight.
++	if (atImpact && _vaporColor == -1)
++	{
++		_position = _trajectory.size() - 1;
++		return;
++	}
++	if (_vaporColor != -1 && _position == 0)
++		_distanceMax = _arcLength > 0 ? _arcLength : getPathLength();
++	const bool trackLength = _arcLength > 0 || _vaporColor != -1;
++	while (_position + 1 < _trajectory.size())
++	{
++		// Distance from the muzzle can decrease on a descending arc. Walk
++		// the same path length used to schedule its impact instead.
++		const auto next = _position + 1;
++		const float travelled = trackLength ? _distance + TileEngine::trajectoryStepSize(_trajectory, next) : 0;
++		const double stepSq = _arcLength > 0 ? double(travelled) * travelled
++			: Position::distanceSq(_trajectory.front(), _trajectory[next]);
++		if (!atImpact && stepSq > distanceSq)
++			break;
++		_position = next;
++		_distance = travelled;
++		if (_vaporColor != -1 && _vaporDensity >= 0)
++			addVaporCloud();
++	}
++}
++
+ /**
+  * Get Position at offset from start from trajectory vector.
+  * @param trajectory Vector that have trajectory.
+@@ -580,6 +657,8 @@ BattleItem *Projectile::getItem() const
+  */
+ void Projectile::skipTrajectory()
+ {
++	if (piercing)
++		piercing->skipFlight();
+ 	while (move());
+ }
+ 
+@@ -628,7 +707,11 @@ bool Projectile::isReversed() const
+  */
+ void Projectile::addVaporCloud()
+ {
+-	RNG::RandomState rng = RNG::globalRandomState().subSequence();
++	// A longer trail after piercing must never change a later aim or damage roll.
++	// Keep the stock RNG order for ordinary bullets.
++	auto rng = (_pelletFlight || piercing)
++		? RNG::RandomState(RNG::seedless(1, 0x7ffffffe))
++		: RNG::globalRandomState().subSequence();
+ 	if (rng.percent(_vaporProbability) == false)
+ 	{
+ 		return;
+@@ -682,7 +765,7 @@ void Projectile::addVaporCloud()
+ 	};
+ 
+ 	auto tilePos = voxelPos.toTile();
+-	for (int i = 0; i != _vaporDensity; ++i)
++	for (int i = 0; i < _vaporDensity; ++i)
+ 	{
+ 		ModScript::VaporParticleAmmo::Output arg = {
+ 			_vaporColor, // "vapor_color",
+diff --git a/src/Battlescape/Projectile.h b/src/Battlescape/Projectile.h
+index a263ca28715f7ce8f4b827e4a612d70dbc03eb08..d20f43a2f50a66d3d17a6337e04c79b902cb940e 100644
+--- a/src/Battlescape/Projectile.h
++++ b/src/Battlescape/Projectile.h
+@@ -17,9 +17,11 @@
+  * You should have received a copy of the GNU General Public License
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
++#include <memory>
+ #include <vector>
+ #include "Position.h"
+ #include "BattlescapeGame.h"
++#include "ProjectilePenetration.h"
+ 
+ namespace OpenXcom
+ {
+@@ -31,7 +33,7 @@ class Tile;
+ class Mod;
+ 
+ /**
+- * A class that represents a projectile. Map is the owner of an instance of this class during its short life.
++ * A projectile belongs to its flight state. The map borrows it for drawing.
+  * It calculates its own trajectory and then moves along this pre-calculated trajectory in voxel space.
+  */
+ class Projectile
+@@ -40,21 +42,31 @@ public:
+ 	/// Offset of voxel path where item should be drop.
+ 	static const int ItemDropVoxelOffset = -2;
+ 
++	/// Continue across a pierced obstacle using only the unused part of this tick.
++	bool moveRemaining();
++	friend class ProjectilePenetration;
++	std::unique_ptr<ProjectilePenetration> piercing; ///< Only paths with a penetration budget allocate this.
++
+ 	/// Get Position at offset from start from trajectory vector.
+ 	static Position getPositionFromStart(const std::vector<Position>& trajectory, int pos);
+ 	/// Get Position at offset from end from trajectory vector.
+ 	static Position getPositionFromEnd(const std::vector<Position>& trajectory, int pos);
+ 
+ private:
++	int _stepsLeft = 0; ///< Voxel steps still available in this tick after a crossing.
+ 	Mod *_mod;
+ 	SavedBattleGame *_save;
+ 	BattleAction _action;
+ 	const BattleItem* _ammo = nullptr;
+ 	Position _origin, _targetVoxel;
+-	std::vector<Position> _trajectory;
+-	size_t _position;
+-	float _distance;
+-	float _distanceMax;
++	std::vector<Position> _trajectory; ///< Samples from origin to the predicted contact.
++	size_t _position;                  ///< Current trail head in the sample list.
++	float _distance;                   ///< Accumulated path length for range, arcs or vapour.
++	float _distanceMax;                ///< Complete path length for vapour scripts.
++	bool _pelletFlight = false; ///< A shell shares one clock and isolates trails from gameplay RNG.
++	float _arcLength = 0;       ///< Distance to impact along the curve, zero on straight paths.
++	double _pelletCurvature = 0; ///< Replay the original arc exactly after a change in cover.
++	Position _pelletTarget;     ///< Deviated arc target. Never roll aim again on a retrace.
+ 	int _speed;
+ 	int _bulletSprite;
+ 	bool _reversed;
+@@ -70,14 +82,35 @@ public:
+ 	int calculateTrajectory(double accuracy, const Position& originVoxel, bool excludeUnit = true);
+ 	/// Calculates the trajectory for a curved path.
+ 	int calculateThrow(double accuracy);
+-	/// Moves the projectile one step in its trajectory.
++	/// Begin a movement tick. An impact can leave steps for moveRemaining().
+ 	bool move();
+ 	/// Gets the current position in voxel space.
+ 	Position getPosition(int offset = 0) const;
++	/// Select the shell's collision and trail rules before rolling aim.
++	void usePelletFlight() { _pelletFlight = true; }
++	/// All paths in a shell use the same distance clock, independent of display speed.
++	int getSpeed() const { return _speed; }
++	/// A descending arc can approach its origin again. Use travelled distance on curves.
++	double contactDistanceSq() const
++	{
++		return _arcLength > 0 ? double(_arcLength) * _arcLength : Position::distanceSq(_trajectory.front(), _trajectory.back());
++	}
++	/// Refresh after tracing or extending a curved path.
++	void measureArc() { _arcLength = getPathLength(); }
++	/// Damage uses the complete voxel path, independently of the animation cursor.
++	float getPathLength() const;
++	/// Move the visual cursor to the group clock without resolving collisions.
++	void advancePellet(double distanceSq);
++	/// A closer obstacle always wins. Only explicit follow-through can extend a path.
++	void recheckTerrain(int &impact, double passedSq, bool follow = false);
++	/// Read the predicted endpoint without advancing the projectile or emitting vapour.
++	Position getEndPosition(int offset = 0) const { return getPositionFromEnd(_trajectory, offset); }
+ 	/// Gets the two last position in voxel space.
+ 	LastPositions getLastPositions(int offset = 0) const { return LastPositions(getPosition(offset), getPosition(offset + ItemDropVoxelOffset)); }
+ 	/// Gets a particle from the particle array.
+ 	int getParticle(int i) const;
++	/// Set the first frame of this path's trail before it enters the map.
++	void setBulletSprite(int sprite) { _bulletSprite = sprite; }
+ 	/// Gets the item.
+ 	BattleItem *getItem() const;
+ 	/// Skips the bullet flight.
+@@ -94,4 +127,14 @@ public:
+ 	void addVaporCloud();
+ };
+ 
++/// A path keeps its payload even when the camera follows a different pellet.
++/// The map borrows these records until the entire discharge has finished.
++struct ProjectileRound
++{
++	std::unique_ptr<Projectile> path; ///< Trajectory and independent penetration budget.
++	int impact;          ///< Predicted contact type, updated if the path changes.
++	bool special;        ///< Assigned at discharge. False means direct damage only.
++	bool landed = false; ///< Terminal hit or exit. A successful crossing keeps the path live.
++};
++
+ }
+diff --git a/src/Battlescape/ProjectileFlyBState.cpp b/src/Battlescape/ProjectileFlyBState.cpp
+index 529b7f282a651381ef279830af12352e82fface8..8153dc6be4d8b447b6b99c3171633ce540606d86 100644
+--- a/src/Battlescape/ProjectileFlyBState.cpp
++++ b/src/Battlescape/ProjectileFlyBState.cpp
+@@ -16,10 +16,11 @@
+  * You should have received a copy of the GNU General Public License
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+-#include <algorithm>
+ #include "ProjectileFlyBState.h"
++#include <algorithm>
++#include <cmath>
++#include <limits>
+ #include "ExplosionBState.h"
+-#include "Projectile.h"
+ #include "TileEngine.h"
+ #include "Map.h"
+ #include "../Savegame/BattleUnit.h"
+@@ -43,22 +44,26 @@
+ namespace OpenXcom
+ {
+ 
+-/**
+- * Sets up an ProjectileFlyBState.
+- */
+-ProjectileFlyBState::ProjectileFlyBState(BattlescapeGame *parent, BattleAction action, Position origin, int range) : BattleState(parent, action), _unit(0), _ammo(0), _origin(origin), _originVoxel(-1,-1,-1), _projectileImpact(0), _range(range), _initialized(false), _targetFloor(false)
++// A guided leg continues at the previous waypoint with its accumulated range.
++ProjectileFlyBState::ProjectileFlyBState(BattlescapeGame *parent, BattleAction action, Position origin, int range)
++	: BattleState(parent, action), _unit(nullptr), _ammo(nullptr), _origin(origin),
++	  _originVoxel(TileEngine::invalid), _range(range), _initialized(false), _targetFloor(false)
+ {
+ }
+ 
+-ProjectileFlyBState::ProjectileFlyBState(BattlescapeGame *parent, BattleAction action) : BattleState(parent, action), _unit(0), _ammo(0), _origin(action.actor->getPosition()), _originVoxel(-1,-1,-1), _projectileImpact(0), _range(0), _initialized(false), _targetFloor(false)
++// An ordinary discharge starts at the shooter and has paid no range cost.
++ProjectileFlyBState::ProjectileFlyBState(BattlescapeGame *parent, BattleAction action)
++	: ProjectileFlyBState(parent, action, action.actor->getPosition(), 0)
+ {
+ }
+ 
+ /**
+- * Deletes the ProjectileFlyBState.
++ * An interrupted action can still have paths lent to the map.
+  */
+ ProjectileFlyBState::~ProjectileFlyBState()
+ {
++	if (!_rounds.empty())
++		releasePaths();
+ }
+ 
+ /**
+@@ -85,7 +90,7 @@ void ProjectileFlyBState::init()
+ 		return;
+ 	}
+ 
+-	//test TU only on first lunch waypoint or normal shoot
++	// Charge time units only at launch, never on a later guided leg.
+ 	if (_range == 0 && !_action.haveTU(&_action.result))
+ 	{
+ 		_parent->popState();
+@@ -410,11 +415,133 @@ void ProjectileFlyBState::init()
+ 	}
+ }
+ 
+-/**
+- * Tries to create a projectile sprite and add it to the map,
+- * calculating its trajectory.
+- * @return True, if the projectile was successfully created.
+- */
++// Pay for a contact only once. The penetration resolver can extend the
++// trajectory, so remember where and how the round entered before calling it.
++bool ProjectileFlyBState::pierce(ProjectileRound &shot, int base, int &power, bool blast)
++{
++	auto &round = *shot.path;
++	const auto *ammo = _ammo->getRules();
++	const Position entry = round.getPosition();
++	const Position travel = entry - round.getPosition(-6);
++	const bool wall = shot.impact == V_WESTWALL || shot.impact == V_NORTHWALL;
++	if (!round.piercing->resolve(round, shot.impact, _attack, base, power, blast))
++		return false;
++
++	auto *map = _parent->getMap();
++	auto flash = Map::SparkType::Entry;
++	if (wall)
++		flash = round.piercing->keptWall() ? Map::SparkType::Puncture : Map::SparkType::Breach;
++	const bool visible = map->addPiercingSpark(entry, flash, travel);
++	const Position exit = round.piercing->exitPoint();
++	if (exit != TileEngine::invalid)
++		map->addPiercingSpark(exit, Map::SparkType::Exit, round.getPosition(6) - entry);
++
++	// Never play a blast for a puncture. Single rounds use at most one
++	// quiet sample. Pellet groups have their own shared volume budget.
++	const auto &sounds = ammo->getHitSoundRaw();
++	if (visible && !_pierceSoundPlayed && !ammo->getShotgunPellets() && Options::StereoSound
++		&& !sounds.empty() && sounds.front() != Mod::NO_SOUND)
++	{
++		_parent->getMod()->getSoundByDepth(_parent->getDepth(), sounds.front())->play(
++			-1, map->getSoundAngle(entry.toTile()), 208);
++		_pierceSoundPlayed = true;
++	}
++	else if (_volley && visible && !_pierceSoundPlayed && _pelletSoundsLeft)
++	{
++		playPelletSound(entry, false, power, false);
++		_pierceSoundPlayed = true;
++	}
++	return true;
++}
++
++// Every path starts with the same geometry rules, including ordinary pellets.
++int ProjectileFlyBState::trace(Projectile &path, double accuracy, bool arcing) const
++{
++	if (arcing)
++		return path.calculateThrow(accuracy);
++	if (_originVoxel != TileEngine::invalid)
++		return path.calculateTrajectory(accuracy, _originVoxel, false);
++	return path.calculateTrajectory(accuracy);
++}
++
++// Roll one path before changing the actor, clip or camera. Reject a bad
++// throw or blocked line without leaving the map pointing at a failed shot.
++ProjectileRound ProjectileFlyBState::fire()
++{
++	auto path = std::make_unique<Projectile>(_parent->getMod(), _parent->getSave(), _action, _origin, _targetVoxel, _ammo);
++	if (_incoming)
++		path->piercing = std::move(_incoming);
++	else
++		_pierceSoundPlayed = false;
++
++	const bool throwing = _action.type == BA_THROW;
++	const auto *ammo = throwing ? nullptr : _ammo->getRules();
++	const bool shotgun = ammo && ammo->getShotgunPellets() > 0;
++	const bool special = !shotgun || ammo->getShotgunSpecialPellets() > 0;
++	if (shotgun && special && ammo->getPierceType() && !path->piercing)
++		path->piercing = std::make_unique<ProjectilePenetration>();
++
++	// One ordinary pellet still needs direct-only processing. A guided
++	// penetrator remains a single carrier until the final waypoint.
++	_volley = shotgun && (path->piercing || ammo->getShotgunPellets() > 1 || !special);
++	if (_volley)
++		path->usePelletFlight();
++
++	const bool arcing = throwing || _action.weapon->getArcingShot(_action.type);
++	const double divider = _parent->getPanicHandled() ? 100.0 : 200.0;
++	const int impact = trace(*path, BattleUnit::getFiringAccuracy(_attack, _parent->getMod()) / divider, arcing);
++	if (throwing)
++	{
++		if (impact != V_FLOOR && impact != V_UNIT && impact != V_OBJECT)
++			return {};
++		const auto *ruleItem = _action.weapon->getRules();
++		if (_unit->getFaction() != FACTION_PLAYER && ruleItem->isGrenadeOrProxy())
++		{
++			_action.weapon->setFuseTimer(ruleItem->getFuseTimerDefault());
++		}
++		_action.weapon->moveToOwner(nullptr);
++		if (_action.weapon->getGlow())
++		{
++			_parent->getTileEngine()->calculateLighting(LL_UNITS, _unit->getPosition());
++			_parent->getTileEngine()->calculateFOV(_unit->getPosition(), _action.weapon->getGlowRange(), false);
++		}
++		_parent->getMod()->getSoundByDepth(_parent->getDepth(), Mod::ITEM_THROW)->play(-1, _parent->getMap()->getSoundAngle(_unit->getPosition()));
++		if (!Mod::EXTENDED_EXPERIENCE_AWARD_SYSTEM)
++		{
++			// vanilla compatibility (throwing anything anywhere gives throwing exp)
++			_unit->addThrowingExp();
++		}
++	}
++	else
++	{
++		if (arcing ? (impact == V_EMPTY || impact == V_OUTOFBOUNDS)
++		           : (_targetVoxel == TileEngine::invalid.toVoxel() || (impact == V_EMPTY && _action.type != BA_LAUNCH)))
++			return {};
++		_unit->aim(true);
++		// getFireSound draws from the gameplay RNG. Preserve OXCE's probe
++		// and selection order, including the weapon fallback.
++		int sound = ammo->getFireSound();
++		if (sound != Mod::NO_SOUND)
++			sound = ammo->getFireSound();
++		else if (_action.weapon->getRules()->getFireSound() != Mod::NO_SOUND)
++			sound = _action.weapon->getRules()->getFireSound();
++		if (sound != Mod::NO_SOUND)
++		{
++			const auto origin = arcing ? _unit->getPosition() : path->getOrigin();
++			_parent->getMod()->getSoundByDepth(_parent->getDepth(), sound)->play(-1, _parent->getMap()->getSoundAngle(origin));
++		}
++		if (_action.type != BA_LAUNCH)
++		{
++			_action.weapon->spendAmmoForAction(_action.type, _parent->getSave());
++			_unit->getStatistics()->shotsFiredCounter++;
++		}
++	}
++	if (_action.type == BA_LAUNCH && _action.waypoints.size() > 1 && (path->piercing || impact == V_EMPTY))
++		_volley = false;
++	return {std::move(path), impact, special};
++}
++
++// One burst can fire several discharges. Each gets a new aim and spread.
+ bool ProjectileFlyBState::createNewProjectile()
+ {
+ 	++_action.autoShotCounter;
+@@ -447,148 +574,435 @@ bool ProjectileFlyBState::createNewProjectile()
+ 		_action.waypoints.pop_back();
+ 	}
+ 
+-	// create a new projectile
+-	Projectile *projectile = new Projectile(_parent->getMod(), _parent->getSave(), _action, _origin, _targetVoxel, _ammo);
+-
+-	// add the projectile on the map
+-	_parent->getMap()->setProjectile(projectile);
+-
+-	// set the speed of the state think cycle to 16 ms (roughly one think cycle per frame)
+-	_parent->setStateInterval(1000/60);
++	_attack = BattleActionAttack::GetAferShoot(_action, _ammo);
++	auto aimed = fire();
++	if (!aimed.path)
++	{
++		if (_action.type == BA_THROW)
++		{
++			_action.result = "STR_UNABLE_TO_THROW_HERE";
++			_action.clearTU();
++		}
++		else
++		{
++			if (_parent->getPanicHandled())
++				_action.result = _action.weapon->getArcingShot(_action.type) ? "STR_NO_TRAJECTORY" : "STR_NO_LINE_OF_FIRE";
++			_unit->abortTurn();
++		}
++		_parent->popState();
++		return false;
++	}
++	_parent->setStateInterval(FLIGHT_INTERVAL);
++	if (_action.actor)
++		_parent->getSave()->appendToHitLog(HITLOG_NEW_SHOT, _action.actor->getFaction());
++	addShell(std::move(aimed));
++	return true;
++}
+ 
+-	// let it calculate a trajectory
+-	_projectileImpact = V_EMPTY;
++/**
++ * Roll each path and assign its payload once. The aimed round is first.
++ * Yankes proposed the special-pellet count. Mumble's playtests helped
++ * shape the separate trails, hit flashes and sound limits for the others.
++ *
++ * Example UFO test ruleset. Reuse the rifle art and firing modes to test
++ * a seven-pellet shotgun with two kinetic penetrators and five weak pellets.
++ *
++ * items:
++ *   - type: STR_RIFLE
++ *     compatibleAmmo: [STR_RIFLE_CLIP]
++ *   - type: STR_RIFLE_CLIP
++ *     power: 40
++ *     damageType: 1              # Armour-piercing
++ *     damageAlter: {ToTile: 1.0}
++ *     shotgunPellets: 7          # Includes the aimed round
++ *     shotgunSpecialPellets: 2   # Aimed plus one. Omit for all, 0 for none.
++ *     shotgunSpread: 15
++ *     shotgunNormalPower: 5      # Base power for the five ordinary pellets
++ *     pierceType: 1              # Each special path spends its own power
++ *     pierceKeepWalls: true      # Leave punctures in eligible walls
++ *
++ * Follow-through is separate. With shotgunFollowThrough enabled a later
++ * special pellet can use a real opening. A puncture leaves the wall intact.
++ */
++void ProjectileFlyBState::addShell(ProjectileRound aimed)
++{
++	if (!_volley)
++	{
++		_rounds.push_back(std::move(aimed));
++		_parent->getMap()->setProjectile(_rounds.front().path.get());
++		return;
++	}
++	auto *lead = aimed.path.get();
++	const auto *ammo = _ammo->getRules();
++	const bool useChoke = ammo->getShotgunBehaviorType() == 1;
++	const int spread = ammo->getShotgunSpread();
++	const int sprite = ammo->getShotgunPelletSprite();
++	const int choke = _action.weapon->getRules()->getShotgunChoke();
++	const int firingAccuracy = useChoke ? 0 : BattleUnit::getFiringAccuracy(_attack, _parent->getMod());
++
++	// Choked shells spread around the aimed round's path, just short of impact.
++	Position target = _targetVoxel;
++	if (useChoke)
++	{
++		const Position end = lead->getEndPosition(Projectile::ItemDropVoxelOffset);
++		if (end != _parent->getTileEngine()->getOriginVoxel(_action, _parent->getSave()->getTile(_origin)))
++		{
++			target = end;
++		}
++	}
+ 
+-	double accuracyDivider = 100.0;
+-	// berserking units are half as accurate
+-	if (!_parent->getPanicHandled())
++	const bool arcing = _action.weapon->getArcingShot(_action.type);
++	if (arcing)
++		lead->measureArc();
++	const int specialCount = ammo->getShotgunSpecialPellets();
++	_rounds.reserve(ammo->getShotgunPellets());
++	_rounds.push_back(std::move(aimed));
++	// Assign by original index, including any pellet that will miss.
++	for (int i = 1; i < ammo->getShotgunPellets(); ++i)
+ 	{
+-		accuracyDivider = 200.0;
++		const bool special = i < specialCount;
++		auto pellet = std::make_unique<Projectile>(_parent->getMod(), _parent->getSave(), _action, _origin, target, _ammo);
++		pellet->usePelletFlight();
++		// The trail belongs to the path, even if it later becomes the camera projectile.
++		if (sprite != Mod::NO_SURFACE)
++			pellet->setBulletSprite(sprite);
++
++		// Keep both OXCE spread formulas, including the penalty for each successive pellet.
++		const double aim = useChoke ? (1.0 - spread / 100.0) * choke / 100.0
++		                            : firingAccuracy / 100.0 - i * 5.0 * spread / 100.0;
++		// Copy the carrier's remaining power, then spend independently.
++		if (lead->piercing && special)
++			pellet->piercing = std::make_unique<ProjectilePenetration>(*lead->piercing);
++		// The weapon determines flight geometry. Special status only changes
++		// what happens at contact. Never send ordinary pellets along a chord.
++		const int impact = trace(*pellet, std::max(0.0, aim), arcing);
++		if (impact == V_EMPTY || (arcing && impact == V_OUTOFBOUNDS))
++			continue; // OXCE can reject an arc before storing a path.
++		if (arcing)
++			pellet->measureArc();
++		_rounds.push_back({std::move(pellet), impact, special});
+ 	}
+ 
+-	BattleActionAttack attack = BattleActionAttack::GetAferShoot(_action, _ammo);
+-	if (_action.type == BA_THROW)
++	// Keep the launch order intact. min_element picks the first tied hit
++	// nearest the crosshair, falling back to a miss only if every path exits.
++	auto cameraPriority = [&](const ProjectileRound &pellet)
+ 	{
+-		_projectileImpact = projectile->calculateThrow(BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / accuracyDivider);
+-		const RuleItem *ruleItem = _action.weapon->getRules();
+-		if (_projectileImpact == V_FLOOR || _projectileImpact == V_UNIT || _projectileImpact == V_OBJECT)
++		return std::make_pair(pellet.impact == V_OUTOFBOUNDS,
++			Position::distanceSq(pellet.path->getEndPosition(), _targetVoxel));
++	};
++	const auto focus = std::min_element(_rounds.begin(), _rounds.end(), [&](const auto &a, const auto &b)
++	{
++		return cameraPriority(a) < cameraPriority(b);
++	});
++	_parent->getMap()->setProjectile(focus->path.get(), &_rounds);
++	_flightDistance = 0;
++	_passedSq = -1;
++	_exitTrailEnd = 0;
++	_geometryRevision = _parent->getSave()->geometryRevision();
++	_hitElapsedMs = 0;
++	_aftermath = {};
++
++	// SDL distance attenuates from 0 (full volume) to 255 (silent).
++	// Divide the volume between early samples and reserve the last impact.
++	const int volume = (ammo->getShotgunPelletVolume() * 255 + 50) / 100;
++	_pelletSoundsLeft = volume ? std::min(ammo->getShotgunPelletSoundLimit(), ammo->getShotgunPellets() - 1) : 0;
++	if (_pelletSoundsLeft)
++		_pelletSoundDistance = 255 - std::max(1, volume / _pelletSoundsLeft);
++
++	_hitFrameMs = std::max(FLIGHT_INTERVAL, ExplosionBState::pelletFrameInterval(ammo->getExplosionSpeed()));
++	_hadContact = lead->piercing && lead->piercing->started();
++	if (!_hadContact) // a guided carrier may already have recorded pre-shot XP
++		_unit->rememberXP();
++}
++
++// Stock rounds count voxel steps (including vapour and remaining steps
++// after a puncture). Volleys advance to the next equal-distance group.
++// Both clocks deliver contacts to the same resolver.
++bool ProjectileFlyBState::fly()
++{
++	if (!_volley)
++	{
++		auto &round = _rounds.front();
++		auto &path = *round.path;
++		// Preserve stock instant flight for a one-pellet shell or a
++		// guided carrier. Wait for TU payment and camera setup first.
++		if (_fastForward || (_ammo && _ammo->getRules()->getShotgunPellets()))
++			path.skipTrajectory();
++		if (path.move())
++			return true;
++		for (;;)
+ 		{
+-			if (_unit->getFaction() != FACTION_PLAYER && ruleItem->isGrenadeOrProxy())
+-			{
+-				_action.weapon->setFuseTimer(ruleItem->getFuseTimerDefault());
+-			}
+-			_action.weapon->moveToOwner(nullptr);
+-			if (_action.weapon->getGlow())
++			if (path.piercing)
++				round.impact = path.piercing->impactOr(round.impact);
++			if (_action.type == BA_THROW)
+ 			{
+-				_parent->getTileEngine()->calculateLighting(LL_UNITS, _unit->getPosition());
+-				_parent->getTileEngine()->calculateFOV(_unit->getPosition(), _action.weapon->getGlowRange(), false);
++				dropThrow(path);
++				return false;
+ 			}
+-			_parent->getMod()->getSoundByDepth(_parent->getDepth(), Mod::ITEM_THROW)->play(-1, _parent->getMap()->getSoundAngle(_unit->getPosition()));
+-			if (!Mod::EXTENDED_EXPERIENCE_AWARD_SYSTEM)
++			if (_action.type == BA_LAUNCH && _action.waypoints.size() > 1 && round.impact == V_EMPTY)
+ 			{
+-				// vanilla compatibility (throwing anything anywhere gives throwing exp)
+-				_unit->addThrowingExp();
++				nextWaypoint(path);
++				return false;
+ 			}
++			if (!resolveContact(round, true))
++				return false;
++			if (round.impact == V_EMPTY || path.moveRemaining())
++				return true;
+ 		}
+-		else
++	}
++
++	// Start at contact. Carry the remainder so a 50 ms
++	// hit animation keeps its cadence on the 16 ms projectile clock.
++	auto *map = _parent->getMap();
++	if (map->getExplosions()->empty())
++		_hitElapsedMs = 0;
++	else
++	{
++		_hitElapsedMs += FLIGHT_INTERVAL;
++		if (_hitElapsedMs >= _hitFrameMs)
+ 		{
+-			// unable to throw here
+-			delete projectile;
+-			_parent->getMap()->setProjectile(0);
+-			_action.result = "STR_UNABLE_TO_THROW_HERE";
+-			_action.clearTU();
+-			_parent->popState();
+-			return false;
++			ExplosionBState::animateImpacts(map);
++			_hitElapsedMs -= _hitFrameMs;
+ 		}
+ 	}
+-	else if (_action.weapon->getArcingShot(_action.type)) // special code for the "spit" trajectory
++	_flightDistance += _rounds.front().path->getSpeed();
++	// Skipping removes the travel limit while preserving the order of contacts.
++	const double limitSq = _fastForward ? std::numeric_limits<double>::infinity() : _flightDistance * _flightDistance;
++	if (advanceVolley(limitSq))
++		return true;
++	finishVolley();
++	return false;
++}
++
++/**
++ * Pellets travel at equal speed. Use the squared length of the ray or arc.
++ * Resolving each distance as a group keeps even a one-frame
++ * shot identical to slow motion. Ties use launch order for damage rolls.
++ */
++bool ProjectileFlyBState::advanceVolley(double distanceSq)
++{
++	// A new obstacle can intercept any pellet. Only a straight, special
++	// pellet with follow-through may continue through a newly opened gap.
++	const bool followThrough = _ammo->getRules()->getShotgunFollowThrough()
++		&& !_action.weapon->getArcingShot(_action.type);
++	for (;;)
+ 	{
+-		_projectileImpact = projectile->calculateThrow(BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / accuracyDivider);
+-		if (_projectileImpact != V_EMPTY && _projectileImpact != V_OUTOFBOUNDS)
++		// Find the next arrival. After geometry changes, recheck every
++		// untravelled path first. Even a predicted miss can now hit cover.
++		const unsigned revision = _parent->getSave()->geometryRevision();
++		const bool geometryChanged = revision != _geometryRevision;
++		bool hasContact = false;
++		double nextSq = std::numeric_limits<double>::infinity();
++		for (auto &pellet : _rounds)
+ 		{
+-			// set the soldier in an aiming position
+-			_unit->aim(true);
+-			// and we have a lift-off
+-			if (_ammo->getRules()->getFireSound() != Mod::NO_SOUND)
+-			{
+-				_parent->getMod()->getSoundByDepth(_parent->getDepth(), _ammo->getRules()->getFireSound())->play(-1, _parent->getMap()->getSoundAngle(_unit->getPosition()));
+-			}
+-			else if (_action.weapon->getRules()->getFireSound() != Mod::NO_SOUND)
+-			{
+-				_parent->getMod()->getSoundByDepth(_parent->getDepth(), _action.weapon->getRules()->getFireSound())->play(-1, _parent->getMap()->getSoundAngle(_unit->getPosition()));
+-			}
+-			if (_action.type != BA_LAUNCH)
+-			{
+-				_action.weapon->spendAmmoForAction(_action.type, _parent->getSave());
+-			}
++			if (pellet.landed)
++				continue;
++			if (geometryChanged)
++				pellet.path->recheckTerrain(pellet.impact, _passedSq);
++			hasContact |= pellet.impact != V_OUTOFBOUNDS;
++			nextSq = std::min(nextSq, pellet.path->contactDistanceSq());
+ 		}
+-		else
++		_geometryRevision = revision;
++		if (!std::isfinite(nextSq))
++			return false; // All paths have landed or left the map.
++		// After the last hit, only the short exit trail can keep playback
++		// alive. A shell that missed entirely still shows its original flight.
++		if (_hadContact && !hasContact && (_fastForward || _flightDistance >= _exitTrailEnd))
++			return false;
++		if (nextSq > distanceSq)
++			break;
++
++		// Freeze the stops for this distance before applying damage. Two
++		// simultaneous pellets must both see the wall the first one breaks.
++		int hitsLeft = 0; // All pending hits, including later distance groups.
++		bool clearExit = false;
++		for (auto &pellet : _rounds)
+ 		{
+-			// no line of fire
+-			delete projectile;
+-			_parent->getMap()->setProjectile(0);
+-			if (_parent->getPanicHandled())
++			if (pellet.landed)
++				continue;
++			if (followThrough && pellet.special && pellet.impact != V_OUTOFBOUNDS && pellet.path->contactDistanceSq() == nextSq)
+ 			{
+-				_action.result = "STR_NO_TRAJECTORY";
++				pellet.path->recheckTerrain(pellet.impact, _passedSq, true);
++				clearExit |= pellet.impact == V_OUTOFBOUNDS;
+ 			}
+-			_unit->abortTurn();
+-			_parent->popState();
+-			return false;
++			if (pellet.impact != V_OUTOFBOUNDS)
++				++hitsLeft;
+ 		}
+-	}
+-	else
+-	{
+-		if (_originVoxel != TileEngine::invalid)
+-		{
+-			_projectileImpact = projectile->calculateTrajectory(BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / accuracyDivider, _originVoxel, false);
+-		}
+-		else
++
++		// Resolve ties in launch order. Keep landed paths alive until the
++		// map releases its camera and trail references in releasePaths().
++		_passedSq = nextSq;
++		for (auto &pellet : _rounds)
+ 		{
+-			_projectileImpact = projectile->calculateTrajectory(BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / accuracyDivider);
++			if (pellet.landed || pellet.path->contactDistanceSq() != nextSq)
++				continue;
++			pellet.path->advancePellet(nextSq);
++			pellet.landed = true;
++			if (pellet.impact == V_OUTOFBOUNDS)
++				continue;
++
++			_hadContact = true;
++			--hitsLeft;
++			if (!resolveContact(pellet, hitsLeft == 0))
++				continue;
++
++			// A successful crossing extends this same path. Its new endpoint
++			// can be another hit or a clear exit from the last obstacle.
++			pellet.landed = false;
++			if (pellet.impact == V_OUTOFBOUNDS)
++				clearExit = true;
++			else
++				++hitsLeft;
+ 		}
+-		if (_targetVoxel != TileEngine::invalid.toVoxel() && (_projectileImpact != V_EMPTY || _action.type == BA_LAUNCH))
++		// Show a pellet emerging even if there is nothing left to hit.
++		// One tile is enough. Never follow strays to a distant map edge.
++		if (clearExit)
++			_exitTrailEnd = std::sqrt(nextSq) + Position::TileXY;
++	}
++
++	// No more arrivals in this tick. Advance all visible trails to the
++	// same distance and leave the travelled prefix behind on future retraces.
++	_passedSq = distanceSq;
++	for (auto &pellet : _rounds)
++	{
++		if (!pellet.landed)
++			pellet.path->advancePellet(distanceSq);
++	}
++	return true;
++}
++
++// Return true only if this exact path continues past the contact.
++// "last" selects the presentation for this discharge. Payloads were fixed at launch.
++bool ProjectileFlyBState::resolveContact(ProjectileRound &round, bool last)
++{
++	const auto &attack = _attack;
++	const auto *ammo = _ammo->getRules();
++	const auto *weapon = _action.weapon->getRules();
++	const auto *powerRule = weapon->getIgnoreAmmoPower() ? weapon : ammo;
++	// "lead" preserves stock range rounding even when another round is tracked.
++	const bool lead = &round == &_rounds.front();
++	const bool exit = round.impact == V_OUTOFBOUNDS;
++	const int radius = !exit && round.special ? ammo->getExplosionRadius(attack) : 0;
++	const bool blast = radius != 0;
++	const auto *damage = round.special ? ammo->getDamageType() : ammo->getShotgunNormalDamageType();
++	// Preserve OXCE's zero-range exception only for its original direct
++	// aimed pellet. Ordinary and piercing rounds pay falloff for the full
++	// flight, including earlier legs of a guided shot.
++	const bool piercing = round.special && bool(round.path->piercing);
++	const bool stockLead = ammo->getShotgunPellets() && lead && round.special && !piercing && damage->isDirect();
++	float range = 0;
++	if (!stockLead)
++	{
++		range = _range + (_volley ? round.path->getPathLength() : round.path->getDistance());
++		if (lead)
++			range = static_cast<int>(range);
++	}
++	// OXCE detonates just in front of solid terrain and directly on units.
++	const int offset = blast && round.impact != V_UNIT ? Projectile::ItemDropVoxelOffset : 0;
++	const auto pos = round.path->getLastPositions(offset);
++	// The stock explosion state counts hits after its damage. Inline hits
++	// must record the victim first, before piercing can change the path.
++	if (piercing && !_volley && !exit && !round.path->piercing->started())
++		_unit->rememberXP();
++	auto *victim = round.impact == V_UNIT && (piercing || _volley) ? projectileHitUnit(pos.last) : nullptr;
++	// Stock OXCE grants the aimed hit its XP, then caps the extras as a
++	// group. A penetration is a continuation, never another aimed hit.
++	const bool preserveAim = _volley && lead && (!piercing ||
++		(!round.path->piercing->started() && ammo->getShotgunPellets() > 1));
++	UnitStats before;
++	if (preserveAim)
++		before = *_unit->getExpStats();
++	int power = 0;
++	if (!exit && (piercing || _volley))
++	{
++		// An ordinary pellet may override ammo power, but never weapon power.
++		const int base = !round.special && !weapon->getIgnoreAmmoPower()
++			? ammo->getShotgunNormalPowerBonus(attack) : powerRule->getPowerBonus(attack);
++		power = base - powerRule->getPowerRangeReduction(range);
++		const bool continues = piercing && pierce(round, base, power, blast);
++		if (!piercing && !blast)
++			_parent->getTileEngine()->hit(attack, pos.last, power, damage);
++		if (_volley && victim && victim->getHealth() <= 0 && damage != ammo->getDamageType())
++			_aftermath.normalKills.push_back(victim);
++		if (continues)
+ 		{
+-			// set the soldier in an aiming position
+-			_unit->aim(true);
+-			// and we have a lift-off
+-			if (_ammo->getRules()->getFireSound() != Mod::NO_SOUND)
+-			{
+-				_parent->getMod()->getSoundByDepth(_parent->getDepth(), _ammo->getRules()->getFireSound())->play(-1, _parent->getMap()->getSoundAngle(projectile->getOrigin()));
+-			}
+-			else if (_action.weapon->getRules()->getFireSound() != Mod::NO_SOUND)
+-			{
+-				_parent->getMod()->getSoundByDepth(_parent->getDepth(), _action.weapon->getRules()->getFireSound())->play(-1, _parent->getMap()->getSoundAngle(projectile->getOrigin()));
+-			}
+-			if (_action.type != BA_LAUNCH)
+-			{
+-				_action.weapon->spendAmmoForAction(_action.type, _parent->getSave());
+-			}
++			if (preserveAim)
++				_unit->excludeFromPelletCap(before);
++			return true;
+ 		}
+-		else
++	}
++
++	// A lone round lets OXCE run the terminal state immediately. A group
++	// applies damage inline and defers deaths and spawns until all land.
++	if (!_volley)
++	{
++		const bool lower = finishShot();
++		if (exit && !(piercing && round.path->piercing->started()))
+ 		{
+-			// no line of fire
+-			delete projectile;
+-			_parent->getMap()->setProjectile(0);
+-			if (_parent->getPanicHandled())
+-			{
+-				_action.result = "STR_NO_LINE_OF_FIRE";
+-			}
+-			_unit->abortTurn();
+-			_parent->popState();
++			if (lower)
++				_unit->aim(false);
+ 			return false;
+ 		}
++		auto *end = new ExplosionBState(_parent, pos, attack, nullptr, lower, static_cast<int>(range));
++		if (piercing)
++			end->finishPiercing(exit || power <= 0, power, radius);
++		_parent->statePushFront(end);
++		if (piercing)
++			_unit->nerfXP();
++		else if (round.impact == V_UNIT)
++			projectileHitUnit(pos.last);
++		return false;
+ 	}
+ 
+-	if (_action.type != BA_THROW && _action.type != BA_LAUNCH)
+-		_unit->getStatistics()->shotsFiredCounter++;
++	if (blast && power > 0)
++		_parent->getTileEngine()->explode(attack, pos.last, power, damage, radius, true, TileEngine::BlastHits::PerUnit);
++	if (preserveAim)
++		_unit->excludeFromPelletCap(before);
+ 
+-	// hit log - new bullet
+-	if (_action.actor)
++	if ((blast || piercing) && power <= 0)
++		return false;
++	if (round.special && (ammo->getSpawnUnit() || ammo->getSpawnItem()))
++		_aftermath.spawnTiles.push_back(pos.before.toTile());
++	showPelletHit(pos.last, blast, power, last);
++	return false;
++}
++
++// Queue the visual effect without blocking other pellets on an explosion state.
++void ProjectileFlyBState::showPelletHit(Position pos, bool blast, int power, bool last)
++{
++	const auto *ammo = _ammo->getRules();
++	const bool areaAmmo = !ammo->getDamageType()->isDirect();
++	// X1.PCK blast frames are not valid SMOKE.PCK bullet frames.
++	int frame = blast || (last && !areaAmmo) ? ammo->getHitAnimation() : ammo->getShotgunPelletHitAnimation();
++	const int frames = ammo->getHitAnimationFrames();
++	if (frame != Mod::NO_SURFACE)
+ 	{
+-		_parent->getSave()->appendToHitLog(HITLOG_NEW_SHOT, _action.actor->getFaction());
++		if (blast && _parent->getDepth() > 0)
++			frame -= frames > 0 ? frames : Explosion::EXPLODE_FRAMES;
++		if (frame >= 0)
++			_parent->getMap()->getExplosions()->push_back(new Explosion(pos, frame, 0, blast, false, frames));
+ 	}
+ 
+-	return true;
++	playPelletSound(pos, blast, power, last);
++}
++
++// Spend an early slot only when a sample exists. The final hit uses
++// the weapon's normal volume even if the early slots are exhausted.
++void ProjectileFlyBState::playPelletSound(Position pos, bool blast, int power, bool last)
++{
++	if (!last && !_pelletSoundsLeft)
++		return;
++	const auto *ammo = _ammo->getRules();
++	const int volumePower = ammo->getPowerForAnimation() > 0 ? ammo->getPowerForAnimation() : power;
++	const int boom = volumePower <= 80 ? Mod::SMALL_EXPLOSION : Mod::LARGE_EXPLOSION;
++	const int sound = ammo->getShotgunPelletSound(blast, last, blast ? boom : Mod::NO_SOUND);
++	if (sound == Mod::NO_SOUND)
++		return;
++
++	if (!last)
++		--_pelletSoundsLeft;
++	_parent->getMod()->getSoundByDepth(_parent->getDepth(), sound)->play(
++		-1, _parent->getMap()->getSoundAngle(pos.toTile()), last ? 0 : _pelletSoundDistance);
+ }
+ 
+ /**
+@@ -599,253 +1013,153 @@ void ProjectileFlyBState::deinit()
+ 	_parent->getMap()->setFollowProjectile(true); // turn back on when done shooting
+ }
+ 
+-/**
+- * Animates the projectile (moves to the next point in its trajectory).
+- * If the animation is finished the projectile sprite is removed from the map,
+- * and this state is finished.
+- */
+-void ProjectileFlyBState::think()
++// A thrown item can trigger its fuse on landing or remain as a ground item.
++void ProjectileFlyBState::dropThrow(Projectile &path)
+ {
+-	/// checks if a weapon has any more shots to fire.
+-	auto noMoreShotsToShoot = [this]() { return !_action.weapon->haveNextShotsForAction(_action.type, _action.autoShotCounter) || !_action.weapon->getAmmoForAction(_action.type); };
+-
+-	_parent->getSave()->getBattleState()->clearMouseScrollingState();
+-	/* TODO refactoring : store the projectile in this state, instead of getting it from the map each time? */
+-	if (_parent->getMap()->getProjectile() == 0)
++	const auto &attack = _attack;
++	_parent->getMap()->resetCameraSmoothing();
++	Position pos = path.getPosition(Projectile::ItemDropVoxelOffset).toTile();
++	if (pos.y > _parent->getSave()->getMapSizeY())
++	{
++		pos.y--;
++	}
++	if (pos.x > _parent->getSave()->getMapSizeX())
+ 	{
+-		bool hasFloor = _action.actor->haveNoFloorBelow() == false;
+-		bool unitCanFly = _action.actor->getMovementType() == MT_FLY;
++		pos.x--;
++	}
+ 
+-		if (_action.weapon->haveNextShotsForAction(_action.type, _action.autoShotCounter)
+-			&& !_action.actor->isOut()
+-			&& _ammo->getAmmoQuantity() != 0
+-			&& (hasFloor || unitCanFly))
++	_parent->getMod()->getSoundByDepth(_parent->getDepth(), Mod::ITEM_DROP)->play(-1, _parent->getMap()->getSoundAngle(pos));
++	const RuleItem *ruleItem = _action.weapon->getRules();
++	if (_action.weapon->fuseThrowEvent())
++	{
++		if (ruleItem->getBattleType() == BT_GRENADE || ruleItem->getBattleType() == BT_PROXIMITYGRENADE)
+ 		{
+-			createNewProjectile();
+-			if (_action.cameraPosition.z != -1)
+-			{
+-				_parent->getMap()->getCamera()->setMapOffset(_action.cameraPosition);
+-				_parent->getMap()->invalidate();
+-			}
++			// it's a hot grenade to explode immediately
++			_parent->statePushFront(new ExplosionBState(_parent, path.getLastPositions(Projectile::ItemDropVoxelOffset), attack));
+ 		}
+ 		else
+ 		{
+-			if (_action.cameraPosition.z != -1 && _action.waypoints.size() <= 1)
+-			{
+-				_parent->getMap()->getCamera()->setMapOffset(_action.cameraPosition);
+-				_parent->getMap()->invalidate();
+-			}
+-			if (!_parent->getSave()->getUnitsFalling() && _parent->getPanicHandled())
+-			{
+-				_parent->getTileEngine()->checkReactionFire(_unit, _action);
+-			}
+-			if (!_unit->isOut())
+-			{
+-				_unit->abortTurn();
+-			}
+-			if (_parent->getSave()->getSide() == FACTION_PLAYER || _parent->getSave()->getDebugMode())
+-			{
+-				_parent->setupCursor();
+-			}
+-			_parent->convertInfected();
+-			_parent->popState();
++			_parent->getSave()->removeItem(_action.weapon);
+ 		}
+ 	}
+ 	else
+ 	{
+-		BattleActionAttack attack = BattleActionAttack::GetAferShoot(_action, _ammo);
+-		if (_action.type != BA_THROW && _ammo && _ammo->getRules()->getShotgunPellets() != 0)
++		_parent->dropItem(pos, _action.weapon);
++		if (_unit->getFaction() != FACTION_PLAYER && ruleItem->isGrenadeOrProxy())
+ 		{
+-			// shotgun pellets move to their terminal location instantly as fast as possible
+-			_parent->getMap()->getProjectile()->skipTrajectory();
++			_parent->getTileEngine()->setDangerZone(pos, ruleItem->getExplosionRadius(attack), _action.actor);
+ 		}
+-		if (!_parent->getMap()->getProjectile()->move())
+-		{
+-			// impact !
+-			if (_action.type == BA_THROW)
+-			{
+-				_parent->getMap()->resetCameraSmoothing();
+-				Position pos = _parent->getMap()->getProjectile()->getPosition(Projectile::ItemDropVoxelOffset).toTile();
+-				if (pos.y > _parent->getSave()->getMapSizeY())
+-				{
+-					pos.y--;
+-				}
+-				if (pos.x > _parent->getSave()->getMapSizeX())
+-				{
+-					pos.x--;
+-				}
+-
+-				_parent->getMod()->getSoundByDepth(_parent->getDepth(), Mod::ITEM_DROP)->play(-1, _parent->getMap()->getSoundAngle(pos));
+-				const RuleItem *ruleItem = _action.weapon->getRules();
+-				if (_action.weapon->fuseThrowEvent())
+-				{
+-					if (ruleItem->getBattleType() == BT_GRENADE || ruleItem->getBattleType() == BT_PROXIMITYGRENADE)
+-					{
+-						// it's a hot grenade to explode immediately
+-						_parent->statePushFront(new ExplosionBState(_parent, _parent->getMap()->getProjectile()->getLastPositions(Projectile::ItemDropVoxelOffset), attack));
+-					}
+-					else
+-					{
+-						_parent->getSave()->removeItem(_action.weapon);
+-					}
+-				}
+-				else
+-				{
+-					_parent->dropItem(pos, _action.weapon);
+-					if (_unit->getFaction() != FACTION_PLAYER && ruleItem->isGrenadeOrProxy())
+-					{
+-						_parent->getTileEngine()->setDangerZone(pos, ruleItem->getExplosionRadius(attack), _action.actor);
+-					}
+-				}
+-			}
+-			else if (_action.type == BA_LAUNCH && _action.waypoints.size() > 1 && _projectileImpact == V_EMPTY)
+-			{
+-				_origin = _action.waypoints.front();
+-				_action.waypoints.pop_front();
+-				_action.target = _action.waypoints.front();
+-				// launch the next projectile in the waypoint cascade
+-				ProjectileFlyBState *nextWaypoint = new ProjectileFlyBState(_parent, _action, _origin, _range + _parent->getMap()->getProjectile()->getDistance());
+-				nextWaypoint->setOriginVoxel(_parent->getMap()->getProjectile()->getPosition(-1));
+-				if (_origin == _action.target)
+-				{
+-					nextWaypoint->targetFloor();
+-				}
+-				_parent->statePushNext(nextWaypoint);
+-			}
+-			else
+-			{
+-				auto* tmpUnit = _parent->getSave()->getTile(_action.target)->getUnit();
+-				if (tmpUnit && tmpUnit != _unit)
+-				{
+-					tmpUnit->getStatistics()->shotAtCounter++; // Only counts for guns, not throws or launches
+-				}
+-
+-				_parent->getMap()->resetCameraSmoothing();
+-				if (_action.type == BA_LAUNCH)
+-				{
+-					_action.weapon->spendAmmoForAction(_action.type, _parent->getSave());
+-				}
+-
+-				if (_projectileImpact != V_OUTOFBOUNDS)
+-				{
+-					bool shotgun = _ammo && _ammo->getRules()->getShotgunPellets() != 0 && _ammo->getRules()->getDamageType()->isDirect();
+-					int offset = 0;
+-					// explosions impact not inside the voxel but two steps back (projectiles generally move 2 voxels at a time)
+-					if (_ammo && _ammo->getRules()->getExplosionRadius(attack) != 0 && _projectileImpact != V_UNIT)
+-					{
+-						offset = -2;
+-					}
+-
+-					_parent->statePushFront(new ExplosionBState(
+-						_parent, _parent->getMap()->getProjectile()->getLastPositions(offset),
+-						attack, 0,
+-						noMoreShotsToShoot(),
+-						shotgun ? 0 : _range + _parent->getMap()->getProjectile()->getDistance()
+-					));
+-
+-					if (_projectileImpact == V_UNIT)
+-					{
+-						projectileHitUnit(_parent->getMap()->getProjectile()->getPosition(offset));
+-					}
+-
+-					// remember unit's original XP values, used for nerfing below
+-					_unit->rememberXP();
+-
+-					// special shotgun behaviour: trace extra projectile paths, and add bullet hits at their termination points.
+-					if (shotgun)
+-					{
+-						int behaviorType = _ammo->getRules()->getShotgunBehaviorType();
+-						int spread = _ammo->getRules()->getShotgunSpread();
+-						int choke = _action.weapon->getRules()->getShotgunChoke();
+-						Position firstPelletImpact = _parent->getMap()->getProjectile()->getPosition(-2);
+-						Position originalTarget = _targetVoxel;
+-
+-						int i = 1;
+-						while (i != _ammo->getRules()->getShotgunPellets())
+-						{
+-							if (behaviorType == 1)
+-							{
+-								// use impact location to determine spread (instead of originally targeted voxel), as long as it's not the same as the origin
+-								if (firstPelletImpact != _parent->getSave()->getTileEngine()->getOriginVoxel(_action, _parent->getSave()->getTile(_origin)))
+-								{
+-									_targetVoxel = firstPelletImpact;
+-								}
+-								else
+-								{
+-									_targetVoxel = originalTarget;
+-								}
+-							}
+-
++	}
++}
+ 
+-							Projectile *proj = new Projectile(_parent->getMod(), _parent->getSave(), _action, _origin, _targetVoxel, _ammo);
++// The next leg inherits range, remaining power and playback state.
++void ProjectileFlyBState::nextWaypoint(Projectile &path)
++{
++	_origin = _action.waypoints.front();
++	_action.waypoints.pop_front();
++	_action.target = _action.waypoints.front();
++	ProjectileFlyBState *next = new ProjectileFlyBState(_parent, _action, _origin, _range + path.getDistance());
++	next->_pierceSoundPlayed = _pierceSoundPlayed;
++	next->_incoming = std::move(path.piercing);
++	next->setOriginVoxel(path.getPosition(-1));
++	if (_origin == _action.target)
++	{
++		next->targetFloor();
++	}
++	next->_fastForward = _fastForward;
++	_parent->statePushNext(next);
++}
+ 
+-							// let it trace to the point where it hits
+-							int secondaryImpact = V_EMPTY;
+-							if (behaviorType == 1)
+-							{
+-								// pellet spread based on spread and choke values
+-								secondaryImpact = proj->calculateTrajectory(std::max(0.0, (1.0 - spread / 100.0) * choke / 100.0));
++// This also checks spendPerShot. A nonempty clip might be one round short.
++BattleItem *ProjectileFlyBState::nextAmmo() const
++{
++	if (!_action.weapon->haveNextShotsForAction(_action.type, _action.autoShotCounter))
++		return nullptr;
++	return _action.weapon->getAmmoForAction(_action.type);
++}
+ 
+-							}
+-							else
+-							{
+-								// pellet spread based on spread and firing accuracy with diminishing formula
+-								// identical with vanilla formula when spread = 100 (default)
+-								secondaryImpact = proj->calculateTrajectory(std::max(0.0, (BattleUnit::getFiringAccuracy(attack, _parent->getMod()) / 100.0) - i * 5.0 * spread / 100.0));
+-							}
++// Count a discharge once, regardless of pellet count, crossings or misses.
++// Return whether this is the end of the burst.
++bool ProjectileFlyBState::finishShot()
++{
++	auto *target = _parent->getSave()->getTile(_action.target)->getUnit();
++	if (target && target != _unit)
++		target->getStatistics()->shotAtCounter++;
++	_parent->getMap()->resetCameraSmoothing();
++	if (_action.type == BA_LAUNCH)
++		_action.weapon->spendAmmoForAction(_action.type, _parent->getSave());
++	return !nextAmmo();
++}
+ 
+-							if (secondaryImpact != V_EMPTY)
+-							{
+-								// as above: skip the shot to the end of it's path
+-								proj->skipTrajectory();
+-								// insert an explosion and hit
+-								if (secondaryImpact != V_OUTOFBOUNDS)
+-								{
+-									if (secondaryImpact == V_UNIT)
+-									{
+-										projectileHitUnit(proj->getPosition(offset));
+-									}
+-									Explosion *explosion = new Explosion(proj->getPosition(offset), _ammo->getRules()->getHitAnimation(), 0, false, false, _ammo->getRules()->getHitAnimationFrames());
+-									int power = 0;
+-									if (_action.weapon->getRules()->getIgnoreAmmoPower())
+-									{
+-										power = _action.weapon->getRules()->getPowerBonus(attack) - _action.weapon->getRules()->getPowerRangeReduction(proj->getDistance());
+-									}
+-									else
+-									{
+-										power = _ammo->getRules()->getPowerBonus(attack) - _ammo->getRules()->getPowerRangeReduction(proj->getDistance());
+-									}
+-									_parent->getMap()->getExplosions()->push_back(explosion);
+-									_parent->getSave()->getTileEngine()->hit(attack, proj->getPosition(offset), power, _ammo->getRules()->getDamageType());
+-
+-									//do not work yet
+-//									if (_ammo->getRules()->getExplosionRadius(_unit) != 0)
+-//									{
+-//										_parent->getTileEngine()->explode({ _action, _ammo }, proj->getPosition(offset), _ammo->getRules()->getPower(), _ammo->getRules()->getDamageType(), _ammo->getRules()->getExplosionRadius(), _unit);
+-//									}
+-								}
+-							}
+-							++i;
+-							delete proj;
+-						}
++// Close the XP window once. Process deaths and spawns after the last hit
++// so a newly spawned unit cannot be struck by its own shell.
++void ProjectileFlyBState::finishVolley()
++{
++	const bool lower = finishShot();
++	_unit->nerfXP();
++	if (_hadContact)
++		_parent->statePushFront(new ExplosionBState(_parent, _attack, lower, std::move(_aftermath)));
++	else if (lower)
++		_unit->aim(false);
++}
+ 
+-						// reset back for the next shot in the (potential) autoshot sequence
+-						_targetVoxel = originalTarget;
+-					}
++// Detach before destroying paths. An interrupted battle may already be
++// showing another state's projectile. Leave that state's camera alone.
++void ProjectileFlyBState::releasePaths()
++{
++	auto *map = _parent->getMap();
++	auto *focus = map->getProjectile();
++	if (std::any_of(_rounds.begin(), _rounds.end(), [focus](const auto &round) { return round.path.get() == focus; }))
++		map->setProjectile(nullptr);
++	_rounds.clear();
++	_fastForward = false;
++}
+ 
+-					// nerf unit's XP values (gained via extra shotgun bullets)
+-					_unit->nerfXP();
+-				}
+-				else if (noMoreShotsToShoot())
+-				{
+-					_unit->aim(false);
+-				}
+-			}
++// Only a completed discharge can start another shot or trigger reactions.
++void ProjectileFlyBState::think()
++{
++	_parent->getSave()->getBattleState()->clearMouseScrollingState();
++	if (!_rounds.empty())
++	{
++		if (!fly())
++			releasePaths();
++		return;
++	}
+ 
+-			delete _parent->getMap()->getProjectile();
+-			_parent->getMap()->setProjectile(0);
++	const bool supported = !_unit->haveNoFloorBelow() || _unit->getMovementType() == MT_FLY;
++	auto *clip = !_unit->isOut() && supported ? nextAmmo() : nullptr;
++	if (clip)
++	{
++		_ammo = clip;
++		if (!createNewProjectile())
++			return;
++		if (_action.cameraPosition.z != -1)
++		{
++			_parent->getMap()->getCamera()->setMapOffset(_action.cameraPosition);
++			_parent->getMap()->invalidate();
+ 		}
++		return;
++	}
++
++	if (_action.cameraPosition.z != -1 && _action.waypoints.size() <= 1)
++	{
++		_parent->getMap()->getCamera()->setMapOffset(_action.cameraPosition);
++		_parent->getMap()->invalidate();
++	}
++	if (!_parent->getSave()->getUnitsFalling() && _parent->getPanicHandled())
++	{
++		_parent->getTileEngine()->checkReactionFire(_unit, _action);
++	}
++	if (!_unit->isOut())
++	{
++		_unit->abortTurn();
++	}
++	if (_parent->getSave()->getSide() == FACTION_PLAYER || _parent->getSave()->getDebugMode())
++	{
++		_parent->setupCursor();
+ 	}
++	_parent->convertInfected();
++	_parent->popState();
+ }
+ 
+ /**
+@@ -854,10 +1168,13 @@ void ProjectileFlyBState::think()
+  */
+ void ProjectileFlyBState::cancel()
+ {
+-	if (_parent->getMap()->getProjectile())
++	auto *focus = _parent->getMap()->getProjectile();
++	if (!_rounds.empty() && focus)
+ 	{
+-		_parent->getMap()->getProjectile()->skipTrajectory();
+-		Position p = _parent->getMap()->getProjectile()->getPosition().toTile();
++		// The simulation handles the skip on its next tick. The map only
++		// determines which endpoint the camera should show.
++		_fastForward = true;
++		Position p = focus->getEndPosition().toTile();
+ 		if (!_parent->getMap()->getCamera()->isOnScreen(p, false, 0, false))
+ 			_parent->getMap()->getCamera()->centerOnPosition(p);
+ 	}
+@@ -964,7 +1281,7 @@ void ProjectileFlyBState::targetFloor()
+ 	_targetFloor = true;
+ }
+ 
+-void ProjectileFlyBState::projectileHitUnit(Position pos)
++BattleUnit *ProjectileFlyBState::projectileHitUnit(Position pos)
+ {
+ 	BattleUnit *victim = _parent->getSave()->getTile(pos.toTile())->getOverlappingUnit(_parent->getSave());
+ 	BattleUnit *targetVictim = _parent->getSave()->getTile(_action.target)->getUnit(); // Who we were aiming at (not necessarily who we hit)
+@@ -980,7 +1297,7 @@ void ProjectileFlyBState::projectileHitUnit(Position pos)
+ 		{
+ 			int distanceSq = _action.actor->distance3dToUnitSq(victim);
+ 			int distance = (int)std::ceil(sqrt(float(distanceSq)));
+-			int accuracy = BattleUnit::getFiringAccuracy(BattleActionAttack::GetAferShoot(_action, _ammo), _parent->getMod());
++			int accuracy = BattleUnit::getFiringAccuracy(_attack, _parent->getMod());
+ 
+ 			{
+ 				int upperLimit, lowerLimit;
+@@ -1010,7 +1327,11 @@ void ProjectileFlyBState::projectileHitUnit(Position pos)
+ 				_unit->getStatistics()->lowAccuracyHitCounter++;
+ 			}
+ 		}
++		// Death processing waits for the shell. Later hits cannot claim the kill.
++		if (victim->getHealth() > 0)
++			return victim;
+ 	}
++	return nullptr;
+ }
+ 
+ }
+diff --git a/src/Battlescape/ProjectileFlyBState.h b/src/Battlescape/ProjectileFlyBState.h
+index 067c7b3ba01ccfb7434fb6b72ddc659721fc2377..bab4010957563fa5a71a979d6f68d059ee1722ea 100644
+--- a/src/Battlescape/ProjectileFlyBState.h
++++ b/src/Battlescape/ProjectileFlyBState.h
+@@ -17,9 +17,11 @@
+  * You should have received a copy of the GNU General Public License
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+-#include <unordered_set>
++#include <memory>
++#include <vector>
+ #include "BattleState.h"
+ #include "Position.h"
++#include "Projectile.h"
+ 
+ namespace OpenXcom
+ {
+@@ -28,35 +30,95 @@ class BattlescapeGame;
+ class BattleUnit;
+ class BattleItem;
+ class Tile;
++class Projectile;
++class ProjectilePenetration;
++struct BattleActionAttack;
+ 
+ /**
+- * A projectile state.
++ * One firing action can include a burst. Finish each discharge before
++ * launching the next so later shells can use openings in the terrain.
++ * Inspired by pWWWa's GroupRound / flyGroup design in oxce-brutal-ai-akimbo-test.
++ * The state owns the trajectories. Map only borrows a focus and visible trails.
+  */
+ class ProjectileFlyBState : public BattleState
+ {
+ private:
+-	BattleUnit *_unit;
+-	BattleItem *_ammo;
+-	Position _origin, _targetVoxel, _originVoxel;
+-	int _projectileImpact;
+-	int _range;
+-	/// Tries to create a projectile sprite.
++	BattleUnit *_unit;              ///< Shooter, including a reaction shot.
++	BattleItem *_ammo;              ///< Clip or self-powered weapon. Null for a throw.
++	Position _origin;               ///< Launch tile for the current leg.
++	Position _targetVoxel;          ///< Aim point before dispersion.
++	Position _originVoxel;          ///< Previous waypoint or TileEngine::invalid.
++	int _range;                     ///< Distance already travelled on previous legs.
++	bool _initialized;             ///< Resuming this state must not fire the shot twice.
++	bool _targetFloor;             ///< Aim the last guided leg down at the floor.
++
++	// All paths use the same record, including the one round of a rifle shot.
++	BattleActionAttack _attack{};   ///< Retain the source even after the clip empties.
++	std::vector<ProjectileRound> _rounds; ///< Launch order, aimed path first.
++	std::unique_ptr<ProjectilePenetration> _incoming; ///< Paid contacts from a previous leg.
++	ShotgunAftermath _aftermath;     ///< Delay deaths and spawns until all siblings land.
++	bool _volley = false;           ///< Independent pellet timing, even for one direct-only pellet.
++	bool _fastForward = false;      ///< Skip playback only, including subsequent waypoints.
++	bool _hadContact = false;       ///< A final map exit can still leave casualties behind.
++	double _flightDistance = 0;     ///< Voxels reachable by the end of the current tick.
++	double _passedSq = -1;          ///< Squared distance already traversed. -1 includes the muzzle.
++	double _exitTrailEnd = 0;       ///< Unsquared distance at which a clear exit trail ends.
++	unsigned _geometryRevision = 0; ///< Last obstacle layout checked by the group.
++
++	// One audiovisual budget per discharge. Timing never selects a damage roll.
++	static constexpr int FLIGHT_INTERVAL = 1000 / 60; ///< Milliseconds per flight tick.
++	bool _pierceSoundPlayed = false; ///< Limit quiet puncture sounds across all contacts.
++	int _pelletSoundsLeft = 0;       ///< Number of early samples still available.
++	int _pelletSoundDistance = 0;    ///< SDL attenuation for each early sample.
++	int _hitFrameMs = 0;             ///< Impact frame duration in milliseconds.
++	long long _hitElapsedMs = 0;     ///< Carry partially elapsed frames between ticks.
++
++	/// Launch, pay once and lend the completed set of paths to the map.
+ 	bool createNewProjectile();
+-	bool _initialized, _targetFloor;
++	/// Trace an arc or ray from the current origin without changing weapon state.
++	int trace(Projectile &path, double accuracy, bool arcing) const;
++	/// Roll the aimed round. A rejected path spends no ammo.
++	ProjectileRound fire();
++	/// Assign payloads in launch order, then choose a camera subject.
++	void addShell(ProjectileRound aimed);
++	/// Advance the current discharge and report whether it is still flying.
++	bool fly();
++	/// Resolve equal-distance groups up to the tick's travel limit.
++	bool advanceVolley(double distanceSq);
++	/// Apply one impact. Only a round continuing beyond it returns true.
++	bool resolveContact(ProjectileRound &round, bool last);
++	/// Charge the contacted material and show the actual point of passage.
++	bool pierce(ProjectileRound &round, int base, int &power, bool blast);
++	/// Schedule a single hit animation and its sound.
++	void showPelletHit(Position pos, bool blast, int power, bool last);
++	/// Budget early samples separately from the last impact.
++	void playPelletSound(Position pos, bool blast, int power, bool last);
++	/// Leave a thrown item on the floor or trigger its fuse.
++	void dropThrow(Projectile &path);
++	/// Transfer the carrier to its next guided leg.
++	void nextWaypoint(Projectile &path);
++	/// Check burst length and the full cost of the next shot.
++	BattleItem *nextAmmo() const;
++	/// Count the shot and return whether to lower the weapon.
++	bool finishShot();
++	/// Cap XP and enter the shared casualty state once.
++	void finishVolley();
++	/// Clear borrowed pointers before destroying their paths.
++	void releasePaths();
+ 
+ public:
+-	/// Creates a new ProjectileFly class
++	/// Start at the shooter or resume a guided shot from a previous leg.
+ 	ProjectileFlyBState(BattlescapeGame *parent, BattleAction action);
+ 	ProjectileFlyBState(BattlescapeGame *parent, BattleAction action, Position origin, int range);
+-	/// Cleans up the ProjectileFly.
++	/// Release borrowed map references if an action ends during flight.
+ 	~ProjectileFlyBState();
+ 	/// Initializes the state.
+ 	void init() override;
+-	/// Deinitializes the state.
++	/// Restore camera following for the next firing action.
+ 	void deinit() override;
+-	/// Handles a cancel request.
++	/// Skip playback without discarding unresolved hits.
+ 	void cancel() override;
+-	/// Runs state functionality every cycle.
++	/// Advance flight, start the next burst shot or finish the action.
+ 	void think() override;
+ 	/// Validates the throwing range.
+ 	static bool validThrowRange(BattleAction *action, Position origin, Tile *target, int depth);
+@@ -66,7 +128,8 @@ public:
+ 	void setOriginVoxel(const Position& pos);
+ 	/// Set the boolean flag to angle a blaster bomb towards the floor.
+ 	void targetFloor();
+-	void projectileHitUnit(Position pos);
++	/// Record victim statistics and return the unit at the impact voxel.
++	BattleUnit *projectileHitUnit(Position pos);
+ 
+ };
+ 
+diff --git a/src/Battlescape/ProjectilePenetration.cpp b/src/Battlescape/ProjectilePenetration.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d05b9f1ed0552ac6be9c9b5ed0a13c2d8cd764f
+--- /dev/null
++++ b/src/Battlescape/ProjectilePenetration.cpp
+@@ -0,0 +1,234 @@
++// OXCEjuice, GPL-3.0-or-later. Inspired by pWWWa's projectile piercing.
++#include "ProjectilePenetration.h"
++#include "Projectile.h"
++#include "TileEngine.h"
++#include "../Engine/RNG.h"
++#include "../Mod/Armor.h"
++#include "../Mod/MapData.h"
++#include "../Mod/Mod.h"
++#include "../Savegame/BattleItem.h"
++#include "../Savegame/BattleUnit.h"
++#include "../Savegame/SavedBattleGame.h"
++#include "../Savegame/Tile.h"
++#include <algorithm>
++#include <cmath>
++
++namespace OpenXcom
++{
++
++// Only successful crossings enter this small list, bounded by MaxContacts.
++// Unit identity survives a step to another tile of the same large body.
++bool ProjectilePenetration::crossed(const BattleUnit *unit) const
++{
++	return std::find(_crossed.begin(), _crossed.end(), unit) != _crossed.end();
++}
++
++// Start a new waypoint or retrace. Only the latter keeps the paid wall.
++// The power budget and previously crossed units belong to the entire shot.
++void ProjectilePenetration::beginLeg(unsigned revision, size_t passed)
++{
++	if (!passed)
++		_wallTile = nullptr;
++	_revision = revision;
++	_passed = passed;
++	_intercept = -1;
++}
++
++// A lone round and a shell replay the same rasterizer, including diagonal
++// corners. Most frames see no change in terrain or unit placement.
++void ProjectilePenetration::recheck(Projectile &p)
++{
++	if (_revision == p._save->geometryRevision() || p._trajectory.empty())
++		return;
++	_revision = p._save->geometryRevision();
++	// An arc can bend back towards its origin. Use travelled distance along
++	// that curve, and the cheaper displacement from origin on a straight line.
++	const double distanceSq = p._pelletCurvature ? double(p._distance) * p._distance
++		: Position::distanceSq(p._trajectory.front(), p.getPosition());
++	p.recheckTerrain(_intercept, distanceSq);
++}
++
++// Only the tracer may extend a path. Repeat the original geometry, including
++// diagonal steps and the parabola, without rerolling aim or replaying the trail.
++bool ProjectilePenetration::resume(Projectile &p, int &impact)
++{
++	auto *engine = p._save->getTileEngine();
++	// Keep the original line rounding, but never collide again with a
++	// newly closed door behind the obstacle we just paid to cross.
++	beginLeg(p._save->geometryRevision(), p._trajectory.size() - 1);
++	auto &old = p._trajectory;
++	std::vector<Position> path;
++	// The retrace has to cover the existing prefix and at least one new step.
++	path.reserve(old.size() + Position::TileXY);
++	const int next = p._pelletCurvature
++		? engine->calculateParabolaVoxel(old.front(), p._pelletTarget, true, &path, p._action.actor, p._pelletCurvature, Position(), this)
++		: engine->calculateLineVoxel(old.front(), p._targetVoxel, true, &path, p._action.actor, nullptr, false, this);
++
++	// The engine duplicates the last point on a direct hit and can insert
++	// a single side voxel at a diagonal corner. All earlier steps must agree.
++	if (path.empty() || (next == V_EMPTY && p._action.waypoints.size() <= 1))
++		return false;
++	size_t common = 0;
++	while (common < old.size() && common < path.size() && old[common] == path[common])
++		++common;
++	if (!common || common + 1 < old.size() || common == path.size() || path.back() == old.back())
++		return false;
++	if (!p._pelletCurvature && Position::distanceSq(old.front(), path.back()) <= Position::distanceSq(old.front(), old.back()))
++		return false;
++
++	// Show an exit only where there is room beyond the contact. A large
++	// unit may occupy many more voxels after its entry wound.
++	_exit = TileEngine::invalid;
++	for (size_t i = common; i < path.size(); ++i)
++	{
++		const auto part = engine->voxelCheck(path[i], p._action.actor);
++		if (_wallTile && path[i].toTile() == _wallTile->getPosition() && part == _wallFace)
++			continue;
++		if (part == V_EMPTY)
++			_exit = path[i];
++		if (part != V_UNIT || !crossed(p._save->getTile(path[i].toTile())->getOverlappingUnit(p._save)))
++			break;
++	}
++	old.swap(path);
++	p._position = common - 1;
++	// Straight pellets schedule contacts by squared distance. Only vapour
++	// scripts need the length of the untravelled part of the new leg.
++	if (!p._pelletFlight || p._action.waypoints.size() > 1 || p._pelletCurvature || p._vaporColor != -1)
++	{
++		p._distance = 0;
++		for (size_t i = 1; i < common; ++i)
++			p._distance += TileEngine::trajectoryStepSize(old, i);
++		if (p._vaporColor != -1)
++		{
++			p._distanceMax = p._distance;
++			for (size_t i = common; i < old.size(); ++i)
++				p._distanceMax += TileEngine::trajectoryStepSize(old, i);
++		}
++	}
++	if (p._pelletCurvature)
++		p.measureArc();
++	impact = next;
++	return true;
++}
++
++// Resolve the entry hit once, price the material crossed, then try to extend
++// the path. On failure the caller still owns any terminal explosive payload.
++// The budget belongs to this round even if a different round is on camera.
++bool ProjectilePenetration::resolve(Projectile &p, int &impact, const BattleActionAttack &attack,
++	int launchPower, int &power, bool blast)
++{
++	const auto *ammo = p._ammo->getRules();
++	if (!started())
++		_remaining = ammo->getPiercePowerCap() ? ammo->getPiercePowerCap() : launchPower;
++	// Kinetic damage falls with remaining penetration power. A beam spends
++	// the same budget on obstacles but retains its independent damage roll.
++	if (ammo->getPierceType() == 1)
++		power = std::min(power, _remaining);
++	const Position point = p._trajectory.back();
++	auto *tile = p._save->getTile(point.toTile());
++	auto *engine = p._save->getTileEngine();
++	engine->voxelCheckFlush();
++	++_contacts;
++	if (!tile || power <= 0 || engine->voxelCheck(point, p._action.actor) != impact)
++		return false; // e.g. another pellet already removed this wall
++
++	// A new contact ends the preceding wall exception.
++	_wallTile = nullptr;
++
++	// Explosive rounds try to punch through with a direct hit. Only the
++	// terminal stop gets the original area effect and any spawn payload.
++	const auto *type = blast ? p._mod->getDamageType(ammo->getPierceAOEDamageType()) : ammo->getDamageType();
++	double cost; // Body or terrain resistance, rounded up once at the end.
++	if (impact == V_UNIT)
++	{
++		auto *unit = tile->getOverlappingUnit(p._save);
++		if (!unit || unit->getHealth() <= 0 || crossed(unit))
++			return false;
++
++		// OXCE picks the side inside damage(), including scripted overrides.
++		// Remember its armour before damage, and charge for the whole body
++		// even on a wounded unit. A resisted hit never grants passage.
++		int armour[SIDE_MAX];
++		for (int i = 0; i < SIDE_MAX; ++i)
++			armour[i] = unit->getArmor(static_cast<UnitSide>(i));
++		const int hp = unit->getHealth();
++		const double modifier = unit->getArmor()->getDamageModifier(type->ResistType);
++		// If even an unarmoured body would exhaust the budget, detonate
++		// directly. Otherwise let OXCE resolve the punch, including scripts.
++		const int body = unit->getBaseStats()->health;
++		if (blast && (!(modifier > 0) || std::ceil(body / modifier) >= _remaining))
++			return false;
++		engine->hit(attack, point, power, type);
++		if (blast && unit->getHealth() <= 0)
++			unit->recordEntryKill(type);
++		const auto side = unit->getFatalShotSide();
++		if (unit->getHealth() >= hp || static_cast<unsigned>(side) >= SIDE_MAX || !(modifier > 0))
++			return false;
++		cost = (body + armour[side] * std::max(0.f, type->ArmorEffectiveness)) / modifier;
++		_crossed.push_back(unit); // includes every occupied tile of a large unit
++	}
++	else if (impact >= V_FLOOR && impact <= V_OBJECT)
++	{
++		const auto *part = tile->getMapData(static_cast<TilePart>(impact));
++		if (!part || part->getArmor() >= 255 || part->isGravLift())
++			return false;
++		// Divide at the ruleset's float precision before rounding up. Widening
++		// 0.7f first turns a seven-armour panel into an eleven-point charge.
++		cost = _remaining;
++		if (type->ToTile > 0)
++			cost = part->getArmor() / type->ToTile;
++
++		// Doors, objectives and explosive panels need OXCE's usual hit handling.
++		const bool wallFace = impact == V_WESTWALL || impact == V_NORTHWALL;
++		bool keepWall = ammo->getPierceKeepWalls() && wallFace
++			&& part->getSpecialType() == TILE && !part->isDoor() && !part->isUFODoor()
++			&& !part->isBaseModule() && !part->getExplosive();
++		if ((blast || keepWall) && std::ceil(cost) >= _remaining)
++			return false;
++
++		// Mumble suggested that repeated punctures should sometimes break a wall.
++		// Roll for a normal destruction attempt, never a guaranteed breach. Both
++		// routes test armour once. At 0% and 100% no extra RNG is consumed.
++		if (keepWall)
++		{
++			const int chance = ammo->getPierceWallBreakChance();
++			keepWall = chance == 0 || (chance < 100 && !RNG::percent(chance));
++		}
++		if (keepWall)
++		{
++			// Only this projectile can cross the intact face. Temporarily removing
++			// it would expose the far side and let other pellets through.
++			const int roll = type->getRandomDamageForTile(power, type->getRandomDamage(power));
++			if (type->getTileFinalDamage(roll) < part->getArmor())
++				return false;
++			_wallTile = tile;
++			_wallFace = impact;
++			_wallData = part;
++		}
++		else
++		{
++			engine->hit(attack, point, power, type);
++			engine->voxelCheckFlush();
++			if (engine->voxelCheck(point, p._action.actor) != V_EMPTY)
++				return false; // rubble can still block this voxel
++		}
++	}
++	else
++		return false;
++
++	// Bound both work and conversion to int even with extreme mod values.
++	if (_contacts >= MaxContacts || !std::isfinite(cost))
++		return false;
++	const double charge = std::max(1.0, std::ceil(cost));
++	if (charge >= _remaining)
++		return false;
++	_remaining -= static_cast<int>(charge);
++	if (!resume(p, impact))
++		return false;
++	// A mark records a completed crossing. It never changes cover or sight.
++	if (_wallTile)
++		p._save->markWall(point, static_cast<TilePart>(_wallFace), ammo->getPierceType() == 2);
++	return true;
++}
++
++}
+diff --git a/src/Battlescape/ProjectilePenetration.h b/src/Battlescape/ProjectilePenetration.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ebab03dddc97d5736d6bc16f793d492e6940bfb
+--- /dev/null
++++ b/src/Battlescape/ProjectilePenetration.h
+@@ -0,0 +1,69 @@
++#pragma once
++// OXCEjuice, GPL-3.0-or-later. Piercing concept and original rules by pWWWa.
++#include <vector>
++#include "Position.h"
++
++// Lets the regression harness select piercing cases for a combined build.
++#define OXCE_PROJECTILE_PIERCING 1
++
++namespace OpenXcom
++{
++class BattleUnit;
++class Projectile;
++class Tile;
++class MapData;
++struct BattleActionAttack;
++
++/// pWWWa's piercing design gives each projectile a budget and remembers the
++/// units it crossed. Juice keeps both across waypoints and retraces, while
++/// a pass through an intact wall belongs to just one leg of that path.
++class ProjectilePenetration
++{
++	static constexpr int MaxContacts = 32; ///< Safety bound for repeated contacts on one path.
++	int _remaining = -1; ///< Initialise from the cap or launch power at first contact.
++	bool _skipFlight = false; ///< Fast-forward subsequent legs as well as this one.
++	int _contacts = 0; ///< Number of attempted contacts across all legs.
++	int _intercept = -1; ///< A new obstacle can supersede the planned impact.
++	unsigned _revision = 0; ///< Last map geometry checked against this trajectory.
++	size_t _passed = 0; ///< Length of the travelled prefix to ignore when retracing.
++	std::vector<const BattleUnit*> _crossed; ///< Charge a multi-tile body only once.
++	// Only this flight leg may cross the paid wall. Another tile can share
++	// its MapData, and the same tile can have a second wall at a corner.
++	const Tile *_wallTile = nullptr; ///< Tile owning the one penetrated panel.
++	const MapData *_wallData = nullptr; ///< Material identity before a possible replacement.
++	int _wallFace = -1; ///< North or west face at the entry point.
++	Position _exit; ///< First free voxel beyond the contact, if one exists.
++
++	/// Extend the same trajectory, preserving aim and distance already travelled.
++	bool resume(Projectile &round, int &impact);
++public:
++	/// Skipping affects presentation only. Every new leg still resolves its contact.
++	void skipFlight() { _skipFlight = true; }
++	bool skipping() const { return _skipFlight; }
++	/// Check after resolve succeeds to distinguish a puncture from a breach.
++	bool keptWall() const { return _wallTile != nullptr; }
++	/// First open sample for a trail spark or invalid if the shot is still inside cover.
++	Position exitPoint() const { return _exit; }
++	/// A guided continuation inherits the budget from its first contact.
++	bool started() const { return _contacts != 0; }
++	/// A fresh waypoint resets the wall exception. A retrace preserves it.
++	void beginLeg(unsigned revision, size_t passed = 0);
++	/// Retracing can reproduce the prefix without hitting new obstacles behind the round.
++	bool alreadyPassed(size_t step) const { return step < _passed; }
++	/// Shorten the path if a map change put an obstacle ahead.
++	void recheck(Projectile &round);
++	/// Prefer an intercepted obstacle over the launch prediction.
++	int impactOr(int planned) const { return _intercept < 0 ? planned : _intercept; }
++	/// A paid passage cannot open an adjacent panel or its replacement.
++	bool crossesWall(const Tile *tile, int face, const MapData *data) const
++	{
++		return tile == _wallTile && face == _wallFace && data == _wallData;
++	}
++	/// Once per unit, even if a large body covers multiple tiles or levels.
++	bool crossed(const BattleUnit *unit) const;
++	/// Resolve one physical contact. On success, impact describes the next
++	/// obstacle. On a stop, power is the damage available for a terminal blast.
++	bool resolve(Projectile &round, int &impact, const BattleActionAttack &attack,
++		int launchPower, int &power, bool blast);
++};
++}
+diff --git a/src/Battlescape/TileEngine.cpp b/src/Battlescape/TileEngine.cpp
+index 6e6846977060a51004fa879198f54e893c865f56..ea8fe142342c45f9987d55d515d8e89f268c6b78 100644
+--- a/src/Battlescape/TileEngine.cpp
++++ b/src/Battlescape/TileEngine.cpp
+@@ -41,6 +41,7 @@
+ #include "Pathfinding.h"
+ #include "../Engine/Options.h"
+ #include "ProjectileFlyBState.h"
++#include "ProjectilePenetration.h"
+ #include "MeleeAttackBState.h"
+ #include "../fmath.h"
+ 
+@@ -3327,15 +3328,68 @@ void TileEngine::hit(BattleActionAttack attack, Position center, int power, cons
+  * @param unit The unit that caused the explosion.
+  * @param clipOrWeapon The clip or weapon that caused the explosion.
+  */
+-void TileEngine::explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack)
++void TileEngine::explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack, BlastHits hits)
+ {
+-	const Position centetTile = center.toTile();
++	const Position centerTile = center.toTile();
+ 	int hitSide = 0;
+ 	int diagonalWall = 0;
+ 	int power_;
+-	std::map<Tile*, int> tilesAffected;
++	// Only the pellet path defers tile effects. Remember discovery order so
++	// damage rolls never depend on the addresses used as map keys.
++	struct BlastTile
++	{
++		int terrainDamage = 0; ///< Power converted to terrain damage for detonation.
++		int peak = 0;          ///< Strongest ray reaching this tile before the damage roll.
++	};
++	std::map<Tile*, BlastTile> tilesAffected;
++	// Map entries stay at stable addresses while later rays improve their peak.
++	struct Exposure
++	{
++		Tile *tile;
++		BattleUnit *unit;     ///< Occupant at first contact, including overlap from below.
++		const BlastTile *cell;
++	};
++	std::vector<Exposure> exposures;
+ 	std::vector<BattleItem*> toRemove;
+-	std::pair<std::map<Tile*, int>::iterator, bool> ret;
++	auto applyBlast = [&](Tile *tile, BattleUnit *unit, int strength)
++	{
++		const int damage = type->getRandomDamage(strength);
++		toRemove.clear();
++		if (unit)
++		{
++			// Preserve OXCE's direct, ground-zero and directional hit rules.
++			const Position pos = tile->getPosition();
++			Position relative(0, 0, 0);
++			if (pos != centerTile)
++			{
++				const bool groundZero = (pos.z == centerTile.z && Position::distance2dSq(pos, centerTile) < 4)
++					|| pos.z > centerTile.z;
++				relative = groundZero ? Position(0, 0, -1) : centerTile + Position(0, 0, 5) - pos;
++			}
++			hitUnit(attack, unit, relative, damage, type, rangeAtack);
++
++			// Carried items share the unit's exposure. Floor items stay per tile.
++			const int overkill = unit->getOverKillDamage();
++			if (overkill > 0)
++			{
++				for (auto *item : *unit->getInventory())
++				{
++					if (!hitUnit(attack, item->getUnit(), Position(0, 0, 0), overkill, type, rangeAtack)
++						&& type->getItemFinalDamage(overkill) > item->getRules()->getArmor())
++						toRemove.push_back(item);
++				}
++			}
++		}
++		for (auto *item : *tile->getInventory())
++		{
++			if (!hitUnit(attack, item->getUnit(), Position(0, 0, 0), damage, type)
++				&& type->getItemFinalDamage(damage) > item->getRules()->getArmor())
++				toRemove.push_back(item);
++		}
++		for (auto *item : toRemove)
++			_save->removeItem(item);
++		hitTile(tile, damage, type);
++	};
+ 
+ 	if (type->FireBlastCalc)
+ 	{
+@@ -3357,7 +3411,7 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 		vertdec = 0.5f * type->RadiusReduction;
+ 	}
+ 
+-	Tile *origin = _save->getTile(Position(centetTile));
++	Tile *origin = _save->getTile(Position(centerTile));
+ 	Tile *dest = nullptr;
+ 	if (origin->isBigWall()) //pre-calculations for bigwall deflection
+ 	{
+@@ -3378,7 +3432,7 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 			double sin_fi = sin(Deg2Rad(fi));
+ 			double cos_fi = cos(Deg2Rad(fi));
+ 
+-			origin = _save->getTile(centetTile);
++			origin = _save->getTile(centerTile);
+ 			dest = origin;
+ 			double l = 0;
+ 			int tileX, tileY, tileZ;
+@@ -3387,79 +3441,24 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 			{
+ 				if (power_ > 0)
+ 				{
+-					ret = tilesAffected.insert(std::make_pair(dest, 0)); // check if we had this tile already affected
+-
+-					const int tileDmg = type->getTileFinalDamage(power_);
+-					if (tileDmg > ret.first->second)
++					const auto [entry, firstVisit] = tilesAffected.try_emplace(dest);
++					auto &cell = entry->second;
++					cell.terrainDamage = std::max(cell.terrainDamage, type->getTileFinalDamage(power_));
++					cell.peak = std::max(cell.peak, power_);
++					if (firstVisit)
+ 					{
+-						ret.first->second = tileDmg;
+-					}
+-					if (ret.second)
+-					{
+-						const int damage = type->getRandomDamage(power_);
+-						BattleUnit *bu = dest->getOverlappingUnit(_save);
+-
+-						toRemove.clear();
+-						if (bu)
+-						{
+-							if (dest->getPosition() == centetTile)
+-							{
+-								// direct hit, similar to ground zero but AI will remember attacker, done for compatibility
+-								hitUnit(attack, bu, Position(0, 0, 0), damage, type, rangeAtack);
+-							}
+-							else if (
+-									(
+-										Position::distance2dSq(dest->getPosition(), centetTile) < 4
+-										&& dest->getPosition().z == centetTile.z
+-									)
+-									|| dest->getPosition().z > centetTile.z
+-								)
+-							{
+-								// ground zero effect is in effect, or unit is above explosion
+-								hitUnit(attack, bu, Position(0, 0, -1), damage, type, rangeAtack);
+-							}
+-							else
+-							{
+-								// directional damage relative to explosion position.
+-								// units above the explosion will be hit in the legs, units lateral to or below will be hit in the torso
+-								hitUnit(attack, bu, centetTile + Position(0, 0, 5) - dest->getPosition(), damage, type, rangeAtack);
+-							}
+-
+-							// Affect all items and units in inventory
+-							const int itemDamage = bu->getOverKillDamage();
+-							if (itemDamage > 0)
+-							{
+-								for (auto* bi : *bu->getInventory())
+-								{
+-									if (!hitUnit(attack, bi->getUnit(), Position(0, 0, 0), itemDamage, type, rangeAtack) && type->getItemFinalDamage(itemDamage) > bi->getRules()->getArmor())
+-									{
+-										toRemove.push_back(bi);
+-									}
+-								}
+-							}
+-						}
+-						// Affect all items and units on ground
+-						for (auto* bi : *dest->getInventory())
+-						{
+-							if (!hitUnit(attack, bi->getUnit(), Position(0, 0, 0), damage, type) && type->getItemFinalDamage(damage) > bi->getRules()->getArmor())
+-							{
+-								toRemove.push_back(bi);
+-							}
+-						}
+-						for (auto* bi : toRemove)
+-						{
+-							_save->removeItem(bi);
+-						}
+-
+-						hitTile(dest, damage, type);
++						if (hits == BlastHits::PerUnit)
++							exposures.push_back({dest, dest->getOverlappingUnit(_save), &cell});
++						else
++							applyBlast(dest, dest->getOverlappingUnit(_save), power_);
+ 					}
+ 				}
+ 
+ 				l += 1.0;
+ 
+-				tileX = int(floor(centetTile.x + 0.5 + l * sin_te * cos_fi));
+-				tileY = int(floor(centetTile.y + 0.5 + l * cos_te * cos_fi));
+-				tileZ = int(floor(centetTile.z + 0.5 + l * sin_fi));
++				tileX = int(floor(centerTile.x + 0.5 + l * sin_te * cos_fi));
++				tileY = int(floor(centerTile.y + 0.5 + l * cos_te * cos_fi));
++				tileZ = int(floor(centerTile.z + 0.5 + l * sin_fi));
+ 
+ 				origin = dest;
+ 				dest = _save->getTile(Position(tileX, tileY, tileZ));
+@@ -3509,12 +3508,34 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 		}
+ 	}
+ 
++	// One exposure per unit per explosive pellet, including units that
++	// protrude through a floor. Compare power after blockage, before rolling
++	// damage. Equal exposures keep the first tile reached by the blast.
++	if (hits == BlastHits::PerUnit)
++	{
++		std::map<BattleUnit*, const Exposure*> strongest;
++		for (const auto &hit : exposures)
++		{
++			if (!hit.unit)
++				continue;
++			auto &best = strongest[hit.unit];
++			if (!best || hit.cell->peak > best->cell->peak)
++				best = &hit;
++		}
++		// Even unselected tiles can contain items. Only the body is deduplicated.
++		for (const auto &hit : exposures)
++		{
++			const bool selected = hit.unit && strongest.at(hit.unit) == &hit;
++			applyBlast(hit.tile, selected ? hit.unit : nullptr, hit.cell->peak);
++		}
++	}
++
+ 	// now detonate the tiles affected by explosion
+ 	if (type->ToTile > 0.0f)
+ 	{
+ 		for (auto& pair : tilesAffected)
+ 		{
+-			if (detonate(pair.first, pair.second))
++			if (detonate(pair.first, pair.second.terrainDamage))
+ 			{
+ 				_save->addDestroyedObjective();
+ 			}
+@@ -3524,12 +3545,12 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 				applyGravity(j);
+ 		}
+ 	}
+-	calculateLighting(LL_AMBIENT, centetTile, maxRadius + 1, true); // roofs could have been destroyed and fires could have been started
+-	calculateFOV(centetTile, maxRadius + 1, true, true);
+-	if (attack.attacker && Position::distance2d(centetTile, attack.attacker->getPosition()) > maxRadius + 1)
++	calculateLighting(LL_AMBIENT, centerTile, maxRadius + 1, true); // roofs could have been destroyed and fires could have been started
++	calculateFOV(centerTile, maxRadius + 1, true, true);
++	if (attack.attacker && Position::distance2d(centerTile, attack.attacker->getPosition()) > maxRadius + 1)
+ 	{
+ 		// unit is away from blast but its visibility can be affected by scripts.
+-		calculateFOV(centetTile, 1, false);
++		calculateFOV(centerTile, 1, false);
+ 	}
+ }
+ 
+@@ -4346,6 +4367,74 @@ int TileEngine::calculateLineTile(Position origin, Position target, std::vector<
+ 	return 0;
+ }
+ 
++// Replay the original aim with the same line and arc rasterizers as OXCE.
++// Ignore the travelled prefix, including diagonal side voxels. Recasting
++// from the current point instead would change the line's rounding.
++void Projectile::recheckTerrain(int &impact, double passedSq, bool follow)
++{
++	auto *engine = _save->getTileEngine();
++	engine->voxelCheckFlush();
++	if (follow && (impact < V_FLOOR || impact > V_OBJECT
++		|| engine->voxelCheck(_trajectory.back(), _action.actor) != V_EMPTY))
++		return;
++
++	const Position origin = _trajectory.front();
++	// A replacement obstacle may stop any pellet early. Only follow-through
++	// may extend the path past a previously solid contact.
++	const double originalStopSq = contactDistanceSq();
++	std::vector<Position> path;
++	path.reserve(_trajectory.size());
++	float length = 0;
++	auto visit = [&](Position point, bool drift)
++	{
++		path.push_back(point);
++		const float step = _pelletCurvature ? TileEngine::trajectoryStepSize(path, path.size() - 1) : 0;
++		const double distanceSq = _pelletCurvature ? double(length + step) * (length + step)
++			: Position::distanceSq(origin, point);
++		if (!follow && distanceSq > originalStopSq)
++			return true; // absent cover does not grant free passage
++		// Reuse the round's wall exception and crossed-unit list on every
++		// retrace, including diagonal side voxels absent from the trail.
++		const auto part = distanceSq > passedSq ? engine->voxelCheck(point, _action.actor, false, false, nullptr, piercing.get()) : V_EMPTY;
++		if (part != V_EMPTY)
++		{
++			if (point == _trajectory.back())
++			{
++				impact = part; // the part may have changed without moving
++				return true;
++			}
++			if (!drift)
++				path.push_back(point); // normal contacts have a repeated last sample
++			_trajectory.swap(path);
++			impact = part;
++			if (_pelletCurvature)
++				measureArc();
++			if (_vaporColor != -1)
++				_distanceMax = getPathLength();
++			return true;
++		}
++		if (drift)
++			path.pop_back();
++		else
++			length += step;
++		return false;
++	};
++
++	Position from = origin;
++	auto segment = [&](Position to)
++	{
++		const bool hit = calculateLineHelper(from, to,
++			[&](Position point) { return (path.empty() || point != path.back()) && visit(point, false); },
++			[&](Position point) { return visit(point, true); });
++		from = to;
++		return hit;
++	};
++	if (_pelletCurvature)
++		calculateParabolaHelper(origin, _pelletTarget, _pelletCurvature, Position(), segment);
++	else
++		segment(_targetVoxel);
++}
++
+ /**
+  * Calculates a line trajectory, using bresenham algorithm in 3D.
+  * @param origin Origin in voxel.
+@@ -4353,58 +4442,39 @@ int TileEngine::calculateLineTile(Position origin, Position target, std::vector<
+  * @param storeTrajectory True will store the whole trajectory - otherwise it just stores the last position.
+  * @param trajectory A vector of positions in which the trajectory is stored.
+  * @param excludeUnit Excludes this unit in the collision detection.
+- * @param onlyVisible Skip invisible units? used in FPS view.
++ * @param onlyVisible Skip invisible units.
+  * @param excludeAllBut [Optional] The only unit to be considered for ray hits.
++ * @param pass Optional crossing history for the current projectile.
+  * @return the objectnumber(0-3) or unit(4) or out of map (5) or -1(hit nothing).
+  */
+-VoxelType TileEngine::calculateLineVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, BattleUnit *excludeAllBut, bool onlyVisible)
++VoxelType TileEngine::calculateLineVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, BattleUnit *excludeAllBut, bool onlyVisible, ProjectilePenetration *pass)
+ {
+-	VoxelType result;
+-	bool excludeAllUnits = false;
+-	if (_save->isBeforeGame())
++	// Before deployment, units on the shared inventory tile cannot be spotted.
++	const bool excludeAllUnits = _save->isBeforeGame();
++	VoxelType result = V_EMPTY;
++	auto visit = [&](Position point, bool corner)
+ 	{
+-		excludeAllUnits = true; // don't start unit spotting before pre-game inventory stuff (large units on the craftInventory tile will cause a crash if they're "spotted")
+-	}
+-
+-	bool hit = calculateLineHelper(origin, target,
+-		[&](Position point)
++		if (storeTrajectory && trajectory)
+ 		{
+-			if (storeTrajectory && trajectory)
+-			{
++			// A diagonal side voxel can block the ray, but only a real hit
++			// there becomes part of the trail. Preserve the stock step count.
++			if (!corner)
+ 				trajectory->push_back(point);
+-			}
+-
+-			result = voxelCheck(point, excludeUnit, excludeAllUnits, onlyVisible, excludeAllBut);
+-			if (result != V_EMPTY)
+-			{
+-				if (trajectory)
+-				{ // store the position of impact
+-					trajectory->push_back(point);
+-				}
+-				return true;
+-			}
+-			return false;
+-		},
+-		[&](Position point)
+-		{
+-			//check for xy diagonal intermediate voxel step
+-			result = voxelCheck(point, excludeUnit, excludeAllUnits, onlyVisible, excludeAllBut);
+-			if (result != V_EMPTY)
+-			{
+-				if (trajectory != 0)
+-				{ // store the position of impact
+-					trajectory->push_back(point);
+-				}
+-				return true;
+-			}
+-			return false;
++			if (pass && pass->alreadyPassed(trajectory->size()))
++				return false;
+ 		}
+-	);
+-	if (hit)
+-	{
+-		return result;
+-	}
+-	return V_EMPTY;
++		result = voxelCheck(point, excludeUnit, excludeAllUnits, onlyVisible, excludeAllBut, pass);
++		if (result == V_EMPTY)
++			return false;
++		// OXCE appends the impact even when the path already ends there.
++		if (trajectory)
++			trajectory->push_back(point);
++		return true;
++	};
++	const bool hit = calculateLineHelper(origin, target,
++		[&](Position p) { return visit(p, false); },
++		[&](Position p) { return visit(p, true); });
++	return hit ? result : V_EMPTY;
+ }
+ 
+ /**
+@@ -4418,7 +4488,7 @@ VoxelType TileEngine::calculateLineVoxel(Position origin, Position target, bool
+  * @param delta Is the deviation of the angles it should take into account, 0,0,0 is perfection.
+  * @return The objectnumber(0-3) or unit(4) or out of map (5) or -1(hit nothing).
+  */
+-int TileEngine::calculateParabolaVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, double curvature, const Position delta)
++int TileEngine::calculateParabolaVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, double curvature, const Position delta, ProjectilePenetration *pass)
+ {
+ 	if (target == origin) return V_EMPTY;//just in case
+ 
+@@ -4443,12 +4513,12 @@ int TileEngine::calculateParabolaVoxel(Position origin, Position target, bool st
+ 				//remove end point of previous trajectory part, because next one will add this point again
+ 				trajectory->pop_back();
+ 			}
+-			result = calculateLineVoxel(lastPosition, nextPosition, storeTrajectory, storeTrajectory ? trajectory : nullptr, excludeUnit);
++			result = calculateLineVoxel(lastPosition, nextPosition, storeTrajectory, storeTrajectory ? trajectory : nullptr, excludeUnit, nullptr, false, pass);
+ 			if (result != V_EMPTY)
+ 			{
+ 				if (!storeTrajectory && trajectory)
+ 				{
+-					result = calculateLineVoxel(lastPosition, nextPosition, false, trajectory, excludeUnit); //pick the INSIDE position of impact
++					result = calculateLineVoxel(lastPosition, nextPosition, false, trajectory, excludeUnit, nullptr, false, pass); //pick the INSIDE position of impact
+ 				}
+ 				return true;
+ 			}
+@@ -4526,7 +4596,8 @@ bool TileEngine::isVoxelVisible(Position voxel)
+  * @param excludeAllBut If set, the only unit to be considered for ray hits.
+  * @return The objectnumber(0-3) or unit(4) or out of map (5) or -1 (hit nothing).
+  */
+-VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool excludeAllUnits, bool onlyVisible, BattleUnit *excludeAllBut)
++VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool excludeAllUnits, bool onlyVisible,
++	BattleUnit *excludeAllBut, const ProjectilePenetration *pass)
+ {
+ 	if (voxel.x < 0 || voxel.y < 0 || voxel.z < 0) //preliminary out of map
+ 	{
+@@ -4565,30 +4636,31 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+ 		}
+ 	}
+ 
+-	// first we check terrain voxel data, not to allow 2x2 units stick through walls
++	// Test cover before units. A paid wall crossing skips just that panel,
++	// so other terrain and bodies in the same voxel still block the round.
++	const int bit = 1 << (15 - voxel.x % 16);
++	const int row = voxel.y % 16;
++	const int layer = (voxel.z % 24) / 2;
+ 	for (int i = V_FLOOR; i <= V_OBJECT; ++i)
+ 	{
+-		TilePart tp = (TilePart)i;
+-		MapData *mp = tile->getMapData(tp);
+-		if (((tp == O_WESTWALL) || (tp == O_NORTHWALL)) && tile->isUfoDoorOpen(tp))
++		auto face = static_cast<TilePart>(i);
++		auto *part = tile->getMapData(face);
++		if (!part)
+ 			continue;
+-		if (mp != 0)
+-		{
+-			int x = 15 - voxel.x%16;
+-			int y = voxel.y%16;
+-			int idx = (mp->getLoftID((voxel.z%24)/2)*16) + y;
+-			if (_voxelData->at(idx) & (1 << x))
+-			{
+-				return (VoxelType)i;
+-			}
+-		}
++		if ((face == O_WESTWALL || face == O_NORTHWALL) && tile->isUfoDoorOpen(face))
++			continue;
++		if ((_voxelData->at(part->getLoftID(layer) * 16 + row) & bit)
++			&& !(pass && pass->crossesWall(tile, i, part)))
++			return static_cast<VoxelType>(i);
+ 	}
+ 
+ 	if (!excludeAllUnits)
+ 	{
+ 		BattleUnit *unit = tile->getOverlappingUnit(_save);
+ 
+-		if (unit != 0 && !unit->isOut() && unit != excludeUnit && (!excludeAllBut || unit == excludeAllBut) && (!onlyVisible || unit->getVisible() ) )
++		// All traces, including live rechecks, ignore a paid body as a whole.
++		if (unit && !unit->isOut() && unit != excludeUnit && (!excludeAllBut || unit == excludeAllBut)
++			&& (!onlyVisible || unit->getVisible()) && !(pass && pass->crossed(unit)))
+ 		{
+ 			Position tilepos;
+ 			Position unitpos = unit->getPosition();
+@@ -4607,8 +4679,6 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+ 			int tz = unitpos.z*24 + unit->getFloatHeight() - terrainHeight; //bottom most voxel, terrain heights are negative, so we subtract.
+ 			if ((voxel.z > tz) && (voxel.z <= tz + unit->getHeight()) )
+ 			{
+-				int x = 15 - voxel.x%16;
+-				int y = voxel.y%16;
+ 				int part = 0;
+ 				if (unit->isBigUnit())
+ 				{
+@@ -4616,8 +4686,8 @@ VoxelType TileEngine::voxelCheck(Position voxel, BattleUnit *excludeUnit, bool e
+ 					const static int parts[] = {1,0,3,2}; // Change order 0,1,2,3 -> 1,0,3,2  (read commit description)
+ 					part = parts[tilepos.x - unitpos.x + (tilepos.y - unitpos.y)*2];
+ 				}
+-				int idx = (unit->getLoftemps(part) * 16) + y;
+-				if (_voxelData->at(idx) & (1 << x))
++				int idx = (unit->getLoftemps(part) * 16) + row;
++				if (_voxelData->at(idx) & bit)
+ 				{
+ 					return V_UNIT;
+ 				}
+diff --git a/src/Battlescape/TileEngine.h b/src/Battlescape/TileEngine.h
+index 849787736797ca9b83c7a18e8dcf794cc5d8d7fd..4139f5af7fd70a34e002e4a1318f4fd800be5074 100644
+--- a/src/Battlescape/TileEngine.h
++++ b/src/Battlescape/TileEngine.h
+@@ -28,6 +28,7 @@ namespace OpenXcom
+ 
+ class SavedBattleGame;
+ class BattleUnit;
++class ProjectilePenetration;
+ class BattleItem;
+ class Tile;
+ class RuleSkill;
+@@ -195,8 +196,11 @@ public:
+ 	bool hitUnit(BattleActionAttack attack, BattleUnit *target, const Position &relative, int damage, const RuleDamageType *type, bool rangeAtack = true);
+ 	/// Handles bullet/weapon hits.
+ 	void hit(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, bool rangeAtack = true, int terrainMeleeTilePart = 0);
+-	/// Handles explosions.
+-	void explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack = true);
++	/// Ordinary explosions retain OXCE's tile order. A pellet blast selects
++	/// one strongest exposure for each body, even if it spans two floors.
++	enum class BlastHits { PerTile, PerUnit };
++	void explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius,
++	             bool rangeAtack = true, BlastHits hits = BlastHits::PerTile);
+ 	/// Checks if a destroyed tile starts an explosion.
+ 	Tile *checkForTerrainExplosions();
+ 	/// Unit opens door?
+@@ -205,10 +209,10 @@ public:
+ 	int closeUfoDoors();
+ 	/// Calculates a line trajectory in tile space.
+ 	int calculateLineTile(Position origin, Position target, std::vector<Position> &trajectory);
+-	/// Calculates a line trajectory in voxel space.
+-	VoxelType calculateLineVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, BattleUnit *excludeAllBut = 0, bool onlyVisible = false);
+-	/// Calculates a parabola trajectory.
+-	int calculateParabolaVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, double curvature, const Position delta);
++	/// Trace a voxel line, optionally respecting one projectile's paid crossings.
++	VoxelType calculateLineVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, BattleUnit *excludeAllBut = 0, bool onlyVisible = false, ProjectilePenetration *pass = nullptr);
++	/// Trace an arc with the same collision history on every line segment.
++	int calculateParabolaVoxel(Position origin, Position target, bool storeTrajectory, std::vector<Position> *trajectory, BattleUnit *excludeUnit, double curvature, const Position delta, ProjectilePenetration *pass = nullptr);
+ 	/// Gets the origin voxel of a unit's eyesight.
+ 	Position getSightOriginVoxel(BattleUnit *currentUnit);
+ 	/// Checks visibility of a unit on this tile.
+@@ -274,7 +278,8 @@ public:
+ 	/// Checks the visibility of a given voxel.
+ 	bool isVoxelVisible(Position voxel);
+ 	/// Checks what type of voxel occupies this space.
+-	VoxelType voxelCheck(Position voxel, BattleUnit *excludeUnit, bool excludeAllUnits = false, bool onlyVisible = false, BattleUnit *excludeAllBut = 0);
++	VoxelType voxelCheck(Position voxel, BattleUnit *excludeUnit, bool excludeAllUnits = false, bool onlyVisible = false,
++		BattleUnit *excludeAllBut = 0, const ProjectilePenetration *pass = nullptr);
+ 	/// Flushes cache of voxel check
+ 	void voxelCheckFlush();
+ 	/// Blows this tile up.
+diff --git a/src/Battlescape/UnitDieBState.cpp b/src/Battlescape/UnitDieBState.cpp
+index b353c8db45cf39180f9288613b1328b7582792c5..fc43e74e993ec50eaf302282a4ce811bf2a30680 100644
+--- a/src/Battlescape/UnitDieBState.cpp
++++ b/src/Battlescape/UnitDieBState.cpp
+@@ -49,6 +49,10 @@ namespace OpenXcom
+ UnitDieBState::UnitDieBState(BattlescapeGame *parent, BattleUnit *unit, const RuleDamageType* damageType, bool noSound) : BattleState(parent),
+ 	_unit(unit), _damageType(damageType), _noSound(noSound), _extraFrame(0), _overKill(unit->getOverKillDamage())
+ {
++	// A penetrating explosive can kill one unit by impact and another by blast.
++	if (const auto *entry = _unit->takeEntryKill())
++		_damageType = entry;
++
+ 	// don't show the "fall to death" animation when a unit is blasted with explosives or he is already unconscious
+ 	if (!_damageType->isDirect() || _unit->getStatus() == STATUS_UNCONSCIOUS)
+ 	{
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 839f80345d3f082f68ca1f5fed2a19ece6871d2c..5b6b48c1f8ed28e1f5d08cf542399658c37d529a 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -117,6 +117,7 @@ set ( battlescape_src
+   Battlescape/Position.cpp
+   Battlescape/PrimeGrenadeState.cpp
+   Battlescape/Projectile.cpp
++  Battlescape/ProjectilePenetration.cpp
+   Battlescape/ProjectileFlyBState.cpp
+   Battlescape/PromotionsState.cpp
+   Battlescape/PsiAttackBState.cpp
+diff --git a/src/Engine/Sound.cpp b/src/Engine/Sound.cpp
+index e2d38c7df40d2258898e7e57f404984bae21ad21..cc7aaa8775affd56108f468c4941110773860d36 100644
+--- a/src/Engine/Sound.cpp
++++ b/src/Engine/Sound.cpp
+@@ -82,6 +82,14 @@ void Sound::play(int channel, int angle, int distance) const
+ 		{
+ 			Log(LOG_WARNING) << Mix_GetError();
+ 		}
++		else if (!Options::StereoSound && distance != 0)
++		{
++			// Mono pellet impacts still need attenuation, without stereo panning.
++			if (!Mix_SetDistance(chan, distance))
++			{
++				Log(LOG_WARNING) << Mix_GetError();
++			}
++		}
+ 		else if (Options::StereoSound)
+ 		{
+ 			if (!Mix_SetPosition(chan, angle, distance))
+diff --git a/src/Mod/RuleItem.cpp b/src/Mod/RuleItem.cpp
+index 41a6ee4ec2b860ad0c4fe35f0d3d4f9caf277fe0..ddcefa1646d2c31272919b5c718e618bb9089433 100644
+--- a/src/Mod/RuleItem.cpp
++++ b/src/Mod/RuleItem.cpp
+@@ -349,8 +349,10 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 	mod->loadSpriteOffset(_type, _bigSprite, reader["bigSprite"], "BIGOBS.PCK");
+ 	mod->loadSpriteOffset(_type, _floorSprite, reader["floorSprite"], "FLOOROB.PCK");
+ 	mod->loadSpriteOffset(_type, _handSprite, reader["handSprite"], "HANDOB.PCK");
+-	// Projectiles: 0-384 entries ((105*33) / (3*3)) (35 sprites per projectile(0-34), 11 projectiles (0-10))
+-	mod->loadSpriteOffset(_type, _bulletSprite, reader["bulletSprite"], "Projectiles", 35);
++	// Both trail indices select blocks of 35 sprites, matching Map::BULLET_SPRITES.
++	constexpr int trailFrames = 35;
++	mod->loadSpriteOffset(_type, _bulletSprite, reader["bulletSprite"], "Projectiles", trailFrames);
++	mod->loadSpriteOffset(_type, _shotgunPelletSprite, reader["shotgunPelletSprite"], "Projectiles", trailFrames);
+ 	mod->loadSpriteOffset(_type, _specialIconSprite, reader["specialIconSprite"], "SPICONS.DAT");
+ 
+ 	mod->loadSoundOffset(_type, _reloadSound, reader["reloadSound"], "BATTLE.CAT");
+@@ -358,6 +360,7 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 	mod->loadSoundOffset(_type, _unprimeSound, reader["unprimeSound"], "BATTLE.CAT");
+ 	mod->loadSoundOffset(_type, _fireSound, reader["fireSound"], "BATTLE.CAT");
+ 	mod->loadSoundOffset(_type, _hitSound, reader["hitSound"], "BATTLE.CAT");
++	mod->loadSoundOffset(_type, _shotgunPelletSound, reader["shotgunPelletSound"], "BATTLE.CAT");
+ 	mod->loadSoundOffset(_type, _hitMissSound, reader["hitMissSound"], "BATTLE.CAT");
+ 	mod->loadSoundOffset(_type, _meleeSound, reader["meleeSound"], "BATTLE.CAT");
+ 	mod->loadSoundOffset(_type, _meleeHitSound, reader["meleeHitSound"], "BATTLE.CAT");
+@@ -367,6 +370,12 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 	mod->loadSoundOffset(_type, _explosionHitSound, reader["explosionHitSound"], "BATTLE.CAT");
+ 
+ 	mod->loadSpriteOffset(_type, _hitAnimation, reader["hitAnimation"], "SMOKE.PCK");
++	if (const auto hitFrame = reader["shotgunPelletHitAnimation"])
++	{
++		int frame = Mod::NO_SURFACE;
++		mod->loadSpriteOffset(_type, frame, hitFrame, "SMOKE.PCK");
++		_shotgunPelletHitAnimation.setValue(frame);
++	}
+ 	mod->loadSpriteOffset(_type, _hitMissAnimation, reader["hitMissAnimation"], "SMOKE.PCK");
+ 	mod->loadSpriteOffset(_type, _meleeAnimation, reader["meleeAnimation"], "HIT.PCK");
+ 	mod->loadSpriteOffset(_type, _meleeMissAnimation, reader["meleeMissAnimation"], "HIT.PCK");
+@@ -475,6 +484,34 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 	reader.tryRead("powerForAnimation", _powerForAnimation);
+ 	reader.tryRead("hidePower", _hidePower);
+ 	reader.tryRead("ignoreAmmoPower", _ignoreAmmoPower);
++
++	// Optional piercing, inspired by pWWWa. Omit these keys for stock flight.
++	// Thanks to Mumble for suggesting that repeated wall shots could eventually
++	// open a breach. Each crossing gets an independent chance, with no wall HP.
++	// Ammo or self-powered weapon examples
++	//   {pierceType: 1, pierceKeepWalls: true} punch through ordinary walls
++	//   {pierceType: 2, pierceKeepWalls: true} scorch them instead of breaching
++	//   {pierceType: 1, pierceKeepWalls: true, pierceWallBreakChance: 20}
++	//     One chance in five per eligible panel to try normal destruction.
++	//     The default is zero. Set 0 explicitly to clear an inherited chance.
++	// Omit pierceKeepWalls for normal destruction, or set false to undo inheritance.
++	//   {power: 90, pierceType: 1}                       kinetic, weaker after each hit
++	//   {power: 60, pierceType: 2, piercePowerCap: 180} beam, separate crossing budget
++	//   {damageType: 3, pierceType: 1, pierceAOEDamageType: 1} AP entry, HE at stop
++	// Mixed shell {shotgunPellets: 8, shotgunSpecialPellets: 2,
++	//   pierceType: 1} gives two independent penetrators and six ordinary pellets.
++	// A zero cap starts with the firing power. Set pierceType: 0 to undo inheritance.
++	reader.tryRead("pierceType", _pierceType);
++	reader.tryRead("pierceKeepWalls", _pierceKeepWalls);
++	reader.tryRead("pierceWallBreakChance", _pierceWallBreakChance);
++	_pierceWallBreakChance = std::clamp(_pierceWallBreakChance, 0, 100);
++	reader.tryRead("piercePowerCap", _piercePowerCap);
++	reader.tryRead("pierceAOEDamageType", _pierceAOEDamageType);
++	if (_pierceType < 0 || _pierceType > 2)
++		_pierceType = 0;
++	_piercePowerCap = std::clamp(_piercePowerCap, 0, 1000);
++	if (_pierceAOEDamageType <= DT_NONE || _pierceAOEDamageType >= DAMAGE_TYPES)
++		_pierceAOEDamageType = DT_AP;
+ 	reader.tryRead("painKillerActionName", _painKillerActionName);
+ 	reader.tryRead("stimulantActionName", _stimulantActionName);
+ 	reader.tryRead("healActionName", _healActionName);
+@@ -620,10 +657,42 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 	reader.tryRead("bulletSpeed", _bulletSpeed);
+ 	reader.tryRead("explosionSpeed", _explosionSpeed);
+ 	reader.tryRead("autoShots", _confAuto.shots);
++	// Yankes's special pellet count includes the aimed pellet. Examples on ammo:
++	//   {shotgunPellets: 7}                            all seven carry the payload
++	//   {shotgunPellets: 7, shotgunSpecialPellets: 1}  only the aimed pellet
++	//   {shotgunPellets: 7, shotgunSpecialPellets: 0}  fixed, direct buckshot
++	// Add shotgunFollowThrough: true to let a later special pellet use a breach.
++	// To cross its own impact, a special pellet needs pierceType 1 or 2.
+ 	reader.tryRead("shotgunPellets", _shotgunPellets);
++	// Each pellet owns a full voxel path. Reject typos before reserving
++	// the shell, without silently changing a mod's damage or spawn count.
++	if (_shotgunPellets < 0 || _shotgunPellets > 4096)
++		throw Exception("Invalid shotgunPellets for " + _type + " (expected 0 to 4096)");
++	reader.tryRead("shotgunSpecialPellets", _shotgunSpecialPellets);
++	reader.tryRead("shotgunFollowThrough", _shotgunFollowThrough);
++	// For three HE charges and seven weaker AP hits, use explosive ammo with
++	//   shotgunPellets: 10, shotgunSpecialPellets: 3,
++	//   shotgunNormalDamageType: 1, shotgunNormalPower: 12.
++	// Omit either override to inherit the ammo's type (including damageAlter)
++	// or power. -1 clears that field when a parent item already set it.
++	if (const auto& ordinaryType = reader["shotgunNormalDamageType"])
++	{
++		const int id = ordinaryType.readVal<int>();
++		if (id < -1 || id >= DAMAGE_TYPES)
++			throw Exception("Invalid shotgunNormalDamageType for " + _type);
++		_shotgunNormalDamageType = id == -1 ? nullptr : mod->getDamageType(static_cast<ItemDamageType>(id));
++	}
++	reader.tryRead("shotgunNormalPower", _shotgunNormalPower);
++	if (_shotgunNormalPower < -1)
++		throw Exception("Invalid shotgunNormalPower for " + _type);
+ 	reader.tryRead("shotgunBehavior", _shotgunBehaviorType);
+ 	reader.tryRead("shotgunSpread", _shotgunSpread);
+ 	reader.tryRead("shotgunChoke", _shotgunChoke);
++	reader.tryRead("shotgunPelletVolume", _shotgunPelletVolume);
++	reader.tryRead("shotgunPelletSoundLimit", _shotgunPelletSoundLimit);
++	_shotgunPelletVolume = std::clamp(_shotgunPelletVolume, 0, 100);
++	// OXCE has eleven unreserved channels. Leave room for gunfire and the final hit.
++	_shotgunPelletSoundLimit = std::clamp(_shotgunPelletSoundLimit, 0, 8);
+ 
+ 	mod->loadUnorderedNamesToNames(_type, _zombieUnitByArmorMale, reader["zombieUnitByArmorMale"]);
+ 	mod->loadUnorderedNamesToNames(_type, _zombieUnitByArmorFemale, reader["zombieUnitByArmorFemale"]);
+@@ -706,13 +775,16 @@ void RuleItem::afterLoad(const Mod* mod)
+ 	mod->verifySpriteOffset(_type, _floorSprite, "FLOOROB.PCK");
+ 	mod->verifySpriteOffset(_type, _handSprite, "HANDOB.PCK");
+ 	// Projectiles: this will check only if first one is correct
+-	if (!isWaterOnly()) mod->verifySpriteOffset(_type, _bulletSprite, "Projectiles");
+-	if (isWaterOnly()) mod->verifySpriteOffset(_type, _bulletSprite, "UnderwaterProjectiles");
++	const auto *projectiles = isWaterOnly() ? "UnderwaterProjectiles" : "Projectiles";
++	mod->verifySpriteOffset(_type, _bulletSprite, projectiles);
++	if (_shotgunPelletSprite != Mod::NO_SURFACE)
++		mod->verifySpriteOffset(_type, _shotgunPelletSprite, projectiles);
+ 	mod->verifySpriteOffset(_type, _specialIconSprite, "SPICONS.DAT");
+ 
+ 	mod->verifySoundOffset(_type, _reloadSound, "BATTLE.CAT");
+ 	mod->verifySoundOffset(_type, _fireSound, "BATTLE.CAT");
+ 	mod->verifySoundOffset(_type, _hitSound, "BATTLE.CAT");
++	mod->verifySoundOffset(_type, _shotgunPelletSound, "BATTLE.CAT");
+ 	mod->verifySoundOffset(_type, _hitMissSound, "BATTLE.CAT");
+ 	mod->verifySoundOffset(_type, _meleeSound, "BATTLE.CAT");
+ 	mod->verifySoundOffset(_type, _meleeHitSound, "BATTLE.CAT");
+@@ -722,6 +794,8 @@ void RuleItem::afterLoad(const Mod* mod)
+ 	mod->verifySoundOffset(_type, _explosionHitSound, "BATTLE.CAT");
+ 
+ 	mod->verifySpriteOffset(_type, _hitAnimation, _damageType.FixRadius ? "X1.PCK" : "SMOKE.PCK");
++	if (_shotgunPelletHitAnimation.isValue())
++		mod->verifySpriteOffset(_type, getShotgunPelletHitAnimation(), "SMOKE.PCK");
+ 	mod->verifySpriteOffset(_type, _hitMissAnimation, _damageType.FixRadius ? "X1.PCK" : "SMOKE.PCK");
+ 	mod->verifySpriteOffset(_type, _meleeAnimation, "HIT.PCK");
+ 	mod->verifySpriteOffset(_type, _meleeMissAnimation, "HIT.PCK");
+@@ -2454,6 +2528,17 @@ int RuleItem::getShotgunPellets() const
+ 	return _shotgunPellets;
+ }
+ 
++// Keep the familiar final impact. Early sound variants use cosmetic RNG
++// so skipped audio cannot change a damage roll later in the same shell.
++int RuleItem::getShotgunPelletSound(bool blast, bool last, int fallback) const
++{
++	const auto &normal = blast ? _explosionHitSound : _hitSound;
++	const auto &sounds = last || _shotgunPelletSound.empty() ? normal : _shotgunPelletSound;
++	if (sounds.empty())
++		return fallback;
++	return sounds.size() == 1 ? sounds.front() : sounds[RNG::seedless(0, sounds.size() - 1)];
++}
++
+ /**
+ * Gets the shotgun behavior type. This is an attribute of shotgun ammo.
+ * @return 0 = cone-like spread (vanilla), 1 = grouping.
+@@ -2608,6 +2693,12 @@ int RuleItem::getPowerBonus(BattleActionAttack::ReadOnly attack) const
+ 	return _damageBonus.getBonus(attack, _power);
+ }
+ 
++// Evaluate the usual shooter bonus against the ordinary pellet's base power.
++int RuleItem::getShotgunNormalPowerBonus(BattleActionAttack::ReadOnly attack) const
++{
++	return _damageBonus.getBonus(attack, getShotgunNormalPower());
++}
++
+ /**
+  * Compute power bonus based on unit stats.
+  * @param stats unit stats
+diff --git a/src/Mod/RuleItem.h b/src/Mod/RuleItem.h
+index feaf6ff4cfa2022f2f94f0a11e97a3e7c4ea1929..247a2bf83ba003548098a8c7d696dc30927fae56 100644
+--- a/src/Mod/RuleItem.h
++++ b/src/Mod/RuleItem.h
+@@ -17,6 +17,7 @@
+  * You should have received a copy of the GNU General Public License
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
++#include <algorithm>
+ #include <string>
+ #include <vector>
+ #include <unordered_map>
+@@ -405,6 +406,12 @@ private:
+ 	int _power, _powerForAnimation;
+ 	bool _hidePower;
+ 	bool _ignoreAmmoPower;
++	// The damage item sets the rules. Each path gets its own remaining power.
++	bool _pierceKeepWalls = false;    ///< Allow a paid crossing to leave a normal wall intact.
++	int _pierceWallBreakChance = 0;    ///< Percent chance to try normal destruction on that crossing.
++	int _pierceType = 0;               ///< 0 off, 1 kinetic, 2 beam.
++	int _piercePowerCap = 0;           ///< Initial penetration budget. Zero uses launch power.
++	int _pierceAOEDamageType = DT_AP;  ///< Direct entry damage for a round with a terminal blast.
+ 	float _powerRangeReduction;
+ 	float _powerRangeThreshold;
+ 	std::vector<std::vector<std::string>> _compatibleAmmoNames = std::vector<std::vector<std::string>>(AmmoSlotMax);
+@@ -459,6 +466,18 @@ private:
+ 	int _loadOrder;
+ 	int _listOrder, _maxRange, _minRange, _dropoff, _bulletSpeed, _explosionSpeed, _shotgunPellets;
+ 	int _shotgunBehaviorType, _shotgunSpread, _shotgunChoke;
++	int _shotgunSpecialPellets = -1;   ///< Negative means every pellet carries the full payload.
++	bool _shotgunFollowThrough = false; ///< Later special pellets may use an earlier breach.
++	// Unset values follow the final ammo rule, including refNode overrides.
++	const RuleDamageType *_shotgunNormalDamageType = nullptr; ///< Ordinary pellets' direct damage.
++	int _shotgunNormalPower = -1; ///< Base power per ordinary pellet, before bonuses.
++
++	// Presentation controls never affect hit order or the number of pellets.
++	int _shotgunPelletSprite = -1;        ///< Optional trail for the extra paths.
++	std::vector<int> _shotgunPelletSound; ///< Sound variants for early contacts.
++	int _shotgunPelletVolume = 50;        ///< Percentage shared among early sounds.
++	int _shotgunPelletSoundLimit = 4;     ///< Maximum early sounds per shell.
++	NullableValue<int> _shotgunPelletHitAnimation; ///< Unset inherits a direct hit, -1 disables it.
+ 
+ 	std::map<std::string, std::string> _zombieUnitByArmorMale, _zombieUnitByArmorFemale, _zombieUnitByType;
+ 	std::string _zombieUnit, _spawnUnitName, _spawnItemName;
+@@ -686,6 +705,12 @@ public:
+ 
+ 	/// Get additional power from unit statistics
+ 	int getPowerBonus(BattleActionAttack::ReadOnly attack) const;
++	/// Optional projectile piercing, configured on the damage item.
++	bool getPierceKeepWalls() const { return _pierceKeepWalls; }
++	int getPierceWallBreakChance() const { return _pierceWallBreakChance; }
++	int getPierceType() const { return _pierceType; }
++	int getPiercePowerCap() const { return _piercePowerCap; }
++	ItemDamageType getPierceAOEDamageType() const { return static_cast<ItemDamageType>(_pierceAOEDamageType); }
+ 	const RuleStatBonus *getDamageBonusRaw() const { return &_damageBonus; }
+ 
+ 	/// Get additional power for melee attack in range weapon from unit statistics.
+@@ -971,6 +996,34 @@ public:
+ 	int calculateLimits(int& upperLimit, int& lowerLimit, int depth, BattleActionType type) const;
+ 	/// Get the number of projectiles to trace.
+ 	int getShotgunPellets() const;
++	/// Special roles are assigned at launch. A miss cannot transfer a payload to another pellet.
++	int getShotgunSpecialPellets() const
++	{
++		return _shotgunSpecialPellets < 0 ? _shotgunPellets : std::min(_shotgunSpecialPellets, _shotgunPellets);
++	}
++	/// Only special pellets may use a breach made earlier in this shell.
++	bool getShotgunFollowThrough() const { return _shotgunFollowThrough; }
++	/// Ordinary pellets hit one voxel. Omit the type to keep the ammo's damageAlter too.
++	const RuleDamageType *getShotgunNormalDamageType() const
++	{
++		return _shotgunNormalDamageType ? _shotgunNormalDamageType : getDamageType();
++	}
++	/// Base power only. Keep the existing damage bonus and range rules.
++	int getShotgunNormalPower() const { return _shotgunNormalPower < 0 ? _power : _shotgunNormalPower; }
++	int getShotgunNormalPowerBonus(BattleActionAttack::ReadOnly attack) const;
++	/// Optional trail for the extra paths. -1 keeps the normal ammo or weapon sprite.
++	int getShotgunPelletSprite() const { return _shotgunPelletSprite; }
++	/// The final hit uses the normal ammo sound. Variants consume cosmetic RNG only.
++	int getShotgunPelletSound(bool blast, bool last, int fallback) const;
++	const std::vector<int> &getShotgunPelletSoundRaw() const { return _shotgunPelletSound; }
++	/// Combined percentage shared by early impacts, and the per-shell sound cap.
++	int getShotgunPelletVolume() const { return _shotgunPelletVolume; }
++	int getShotgunPelletSoundLimit() const { return _shotgunPelletSoundLimit; }
++	/// Bullet frames live in SMOKE.PCK. Never interpret an X1.PCK blast index as one.
++	int getShotgunPelletHitAnimation() const
++	{
++		return _shotgunPelletHitAnimation.getValueOr(_damageType.isDirect() ? _hitAnimation : -1);
++	}
+ 	/// Get the shotgun behavior type.
+ 	int getShotgunBehaviorType() const;
+ 	/// Get the spread of shotgun projectiles.
+diff --git a/src/OpenXcom.2010.vcxproj b/src/OpenXcom.2010.vcxproj
+index 99f24ce438fdce696b37f77cb9ede550380620cc..9e99e7f6e657460a2e8181358c4c4fbbcd5a4f90 100644
+--- a/src/OpenXcom.2010.vcxproj
++++ b/src/OpenXcom.2010.vcxproj
+@@ -456,6 +456,7 @@
+     <ClCompile Include="Battlescape\Position.cpp" />
+     <ClCompile Include="Battlescape\PrimeGrenadeState.cpp" />
+     <ClCompile Include="Battlescape\Projectile.cpp" />
++    <ClCompile Include="Battlescape\ProjectilePenetration.cpp" />
+     <ClCompile Include="Battlescape\ProjectileFlyBState.cpp" />
+     <ClCompile Include="Battlescape\PromotionsState.cpp" />
+     <ClCompile Include="Battlescape\PsiAttackBState.cpp" />
+@@ -935,6 +936,7 @@
+     <ClInclude Include="Battlescape\Position.h" />
+     <ClInclude Include="Battlescape\PrimeGrenadeState.h" />
+     <ClInclude Include="Battlescape\Projectile.h" />
++    <ClInclude Include="Battlescape\ProjectilePenetration.h" />
+     <ClInclude Include="Battlescape\ProjectileFlyBState.h" />
+     <ClInclude Include="Battlescape\PromotionsState.h" />
+     <ClInclude Include="Battlescape\PsiAttackBState.h" />
+diff --git a/src/OpenXcom.2010.vcxproj.filters b/src/OpenXcom.2010.vcxproj.filters
+index 92dbcdf0abf6ed12221ffef9624fb6d70f6e107a..7c6cb4883de27e5e468a9bad4877e3ddbe762600 100644
+--- a/src/OpenXcom.2010.vcxproj.filters
++++ b/src/OpenXcom.2010.vcxproj.filters
+@@ -305,6 +305,9 @@
+     <ClCompile Include="Battlescape\Projectile.cpp">
+       <Filter>Battlescape</Filter>
+     </ClCompile>
++    <ClCompile Include="Battlescape\ProjectilePenetration.cpp">
++      <Filter>Battlescape</Filter>
++    </ClCompile>
+     <ClCompile Include="Savegame\Transfer.cpp">
+       <Filter>Savegame</Filter>
+     </ClCompile>
+@@ -1550,6 +1553,9 @@
+     <ClInclude Include="Battlescape\Projectile.h">
+       <Filter>Battlescape</Filter>
+     </ClInclude>
++    <ClInclude Include="Battlescape\ProjectilePenetration.h">
++      <Filter>Battlescape</Filter>
++    </ClInclude>
+     <ClInclude Include="Savegame\Transfer.h">
+       <Filter>Savegame</Filter>
+     </ClInclude>
+diff --git a/src/Savegame/BattleUnit.h b/src/Savegame/BattleUnit.h
+index ecc040fb6dc9aebdd3cd7d6fb9aeb3a898ef4871..ddb6a610211023f61400604f910afd1d8d76be56 100644
+--- a/src/Savegame/BattleUnit.h
++++ b/src/Savegame/BattleUnit.h
+@@ -144,6 +144,8 @@ private:
+ 	int _mindControllerID;	// used to credit the mind controller with the kills of the mind controllee
+ 	UnitSide _fatalShotSide;
+ 	UnitBodyPart _fatalShotBodyPart;
++	// Transient. Death resolution waits for the projectile's final stop.
++	const RuleDamageType *_entryKillType = nullptr;
+ 	std::string _murdererWeapon, _murdererWeaponAmmo;
+ 
+ 	// static data
+@@ -824,6 +826,15 @@ public:
+ 	int getMurdererId() const;
+ 	/// Set information on the unit's fatal shot.
+ 	void setFatalShotInfo(UnitSide side, UnitBodyPart bodypart);
++	/// Remember a lethal entry hit separately from the round's final explosion.
++	void recordEntryKill(const RuleDamageType *type) { _entryKillType = type; }
++	/// Consume the override once, when the death state chooses its animation.
++	const RuleDamageType *takeEntryKill()
++	{
++		const auto *type = _entryKillType;
++		_entryKillType = nullptr;
++		return type;
++	}
+ 	/// Get information on the unit's fatal shot's side.
+ 	UnitSide getFatalShotSide() const;
+ 	/// Get information on the unit's fatal shot's body part.
+@@ -846,6 +857,8 @@ public:
+ 	int getSpotterDuration() const;
+ 	/// Remembers the unit's XP (used for shotguns).
+ 	void rememberXP();
++	/// Only extra pellets share the XP cap. Credit the aimed round even when it hits mid-flight.
++	void excludeFromPelletCap(const UnitStats &before) { _expTmp += _exp - before; }
+ 	/// Artificially alter a unit's XP (used for shotguns).
+ 	void nerfXP();
+ 	/// Was this unit just hit?
+diff --git a/src/Savegame/SavedBattleGame.cpp b/src/Savegame/SavedBattleGame.cpp
+index 240b22a42a148229bd42da9ecf29fe452485604d..e153f30031b37f609d91d808f93655acaf2c450d 100644
+--- a/src/Savegame/SavedBattleGame.cpp
++++ b/src/Savegame/SavedBattleGame.cpp
+@@ -140,6 +140,7 @@ void SavedBattleGame::load(const YAML::YamlNodeReader& node, Mod *mod, SavedGame
+ 	int mapsize_z = reader["height"].readVal(_mapsize_z);
+ 	initMap(mapsize_x, mapsize_y, mapsize_z);
+ 
++	reader.tryRead("wallMarks", _wallMarks);
+ 	reader.tryRead("missionType", _missionType);
+ 	reader.tryRead("strTarget", _strTarget);
+ 	reader.tryRead("strCraftOrBase", _strCraftOrBase);
+@@ -471,6 +472,23 @@ void SavedBattleGame::loadMapResources(Mod *mod)
+ 		}
+ 	}
+ 
++	// Only now are the wall faces bound. Replay valid marks through the
++	// same deduplication and per-face limit as a live shot.
++	decltype(_wallMarks) savedMarks;
++	savedMarks.swap(_wallMarks);
++	for (const auto &[key, marks] : savedMarks)
++	{
++		const auto face = static_cast<TilePart>(key % O_MAX);
++		if ((face != O_WESTWALL && face != O_NORTHWALL) || key / O_MAX >= getMapSizeXYZ())
++			continue;
++		const auto &tile = _tiles[key / O_MAX];
++		if (!tile.getMapData(face))
++			continue;
++		for (const auto &[voxel, beam] : marks)
++			if (voxel.x >= 0 && voxel.y >= 0 && voxel.z >= 0 && voxel.toTile() == tile.getPosition())
++				markWall(voxel, face, beam);
++	}
++
+ 	initUtilities(mod);
+ 	// matches up tiles and units
+ 	resetUnitTiles();
+@@ -581,6 +599,8 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
+ 	free(tileData);
+ #endif
+ 
++	if (!_wallMarks.empty())
++		writer.write("wallMarks", _wallMarks);
+ 	writer.write("nodes", _nodes,
+ 		[](YAML::YamlNodeWriter& w, Node* n)
+ 		{ n->save(w.write()); });
+@@ -621,6 +641,37 @@ void SavedBattleGame::save(YAML::YamlNodeWriter writer) const
+ 	_scriptValues.save(writer, _rule->getScriptGlobal());
+ }
+ 
++// Marks never alter the shared terrain sprites, lofts, or binary tile format.
++void SavedBattleGame::markWall(Position voxel, TilePart face, bool beam)
++{
++	constexpr size_t maxMarksPerFace = 16;
++	auto &marks = _wallMarks[wallMarkKey(voxel.toTile(), face)];
++	const auto mark = std::make_pair(voxel, beam);
++	// One rim per voxel. A fresh strike replaces its style and renews its age.
++	if (!marks.empty() && marks.back() == mark)
++		return;
++	auto prior = std::find_if(marks.begin(), marks.end(), [&](const auto &m) { return m.first == voxel; });
++	if (prior != marks.end())
++		marks.erase(prior);
++	else if (marks.size() >= maxMarksPerFace)
++		marks.erase(marks.begin());
++	marks.push_back(mark);
++}
++
++const SavedBattleGame::WallMarks *SavedBattleGame::getWallMarks(Position tile, TilePart face) const
++{
++	if (_wallMarks.empty())
++		return nullptr;
++	auto it = _wallMarks.find(wallMarkKey(tile, face));
++	return it == _wallMarks.end() ? nullptr : &it->second;
++}
++
++void SavedBattleGame::clearWallMarks(Position tile, TilePart face)
++{
++	if (!_wallMarks.empty())
++		_wallMarks.erase(wallMarkKey(tile, face));
++}
++
+ /**
+  * Initializes the array of tiles and creates a pathfinding object.
+  * @param mapsize_x
+@@ -647,6 +698,7 @@ void SavedBattleGame::initMap(int mapsize_x, int mapsize_y, int mapsize_z, bool
+ 	_mapsize_y = mapsize_y;
+ 	_mapsize_z = mapsize_z;
+ 
++	_wallMarks.clear();
+ 	_tiles.clear();
+ 	_tiles.reserve(_mapsize_z * _mapsize_y * _mapsize_x);
+ 	for (int i = 0; i < _mapsize_z * _mapsize_y * _mapsize_x; ++i)
+diff --git a/src/Savegame/SavedBattleGame.h b/src/Savegame/SavedBattleGame.h
+index 6c121c7b9d47977e9cb9c8f4032094c84f9bfb05..76a8f8590740929f4bf1a493b66bc50810686186 100644
+--- a/src/Savegame/SavedBattleGame.h
++++ b/src/Savegame/SavedBattleGame.h
+@@ -76,12 +76,18 @@ private:
+ 	int _mapsize_x, _mapsize_y, _mapsize_z;
+ 	std::vector<MapDataSet*> _mapDataSets;
+ 	std::vector<Tile> _tiles;
++	// Sparse by tile and wall face. Entries hold the impact voxel and beam flag.
++	using WallMarks = std::vector<std::pair<Position, bool>>;
++	std::map<int, WallMarks> _wallMarks;
++	/// Each tile can own two wall faces. The part number is also the saved key's remainder.
++	int wallMarkKey(Position tile, TilePart face) const { return getTileIndex(tile) * O_MAX + face; }
+ 	BattleUnit *_selectedUnit, *_undoUnit, *_lastSelectedUnit;
+ 	std::vector<Node*> _nodes;
+ 	std::vector<BattleUnit*> _units;
+ 	std::vector<BattleItem*> _items, _deleted;
+ 	Pathfinding *_pathfinding;
+ 	TileEngine *_tileEngine;
++	unsigned _geometryRevision = 0; // flight cache invalidation only, never saved
+ 	std::string _missionType, _strTarget, _strCraftOrBase, _alienCustomDeploy, _alienCustomMission;
+ 	std::string _lastUsedMapScript;
+ 	int _alienItemLevel = 0;
+@@ -258,6 +264,13 @@ public:
+ 		return pos.z * _mapsize_y * _mapsize_x + pos.y * _mapsize_x + pos.x;
+ 	}
+ 
++	/// Store the newest puncture or beam scorch at a voxel on this face.
++	void markWall(Position voxel, TilePart face, bool beam);
++	/// Forget marks when a panel is destroyed or replaced.
++	void clearWallMarks(Position tile, TilePart face);
++	/// Borrow the marks for rendering. Unmarked walls return nullptr without allocating.
++	const WallMarks *getWallMarks(Position tile, TilePart face) const;
++
+ 	/// Converts a tile index to its coordinates.
+ 	Position getTileCoords(int index) const;
+ 
+@@ -390,6 +403,9 @@ public:
+ 	Pathfinding *getPathfinding() const;
+ 	/// Gets a pointer to the tile engine.
+ 	TileEngine *getTileEngine() const;
++	/// Invalidate paths after changes to terrain, doors or unit occupancy.
++	void geometryChanged() { ++_geometryRevision; }
++	unsigned geometryRevision() const { return _geometryRevision; }
+ 	/// Gets the playing side.
+ 	UnitFaction getSide() const;
+ 	/// Can unit use that weapon?
+diff --git a/src/Savegame/Tile.cpp b/src/Savegame/Tile.cpp
+index af18529f2baa0ee9e9e5b3f2ffbd7300f6033902..75745908eeeb06c5cf6ccafb3ff3c48741a981ef 100644
+--- a/src/Savegame/Tile.cpp
++++ b/src/Savegame/Tile.cpp
+@@ -210,6 +210,14 @@ void Tile::saveBinary(Uint8** buffer) const
+ 	serializeInt(buffer, serializationKey.boolFields, boolFields);
+ }
+ 
++// A unit stepping into an already traced path can intercept a later pellet.
++void Tile::setUnit(BattleUnit *unit)
++{
++	if (_save && _unit != unit)
++		_save->geometryChanged();
++	_unit = unit;
++}
++
+ /**
+  * Set the MapData references of part 0 to 3.
+  * @param dat pointer to the data object
+@@ -219,6 +227,10 @@ void Tile::saveBinary(Uint8** buffer) const
+  */
+ void Tile::setMapData(MapData *dat, int mapDataID, int mapDataSetID, TilePart part)
+ {
++	// Only replacement of an existing face removes its marks. Loading a
++	// saved map binds each wall for the first time and must keep them.
++	if (_save && (part == O_WESTWALL || part == O_NORTHWALL) && _objects[part] && _objects[part] != dat)
++		_save->clearWallMarks(_pos, part);
+ 	_objects[part] = dat;
+ 	_mapData->ID[part] = mapDataID;
+ 	_mapData->SetID[part] = mapDataSetID;
+@@ -266,6 +278,8 @@ void Tile::setMapData(MapData *dat, int mapDataID, int mapDataSetID, TilePart pa
+ 		_cache.isLadderOnWest = _objects[O_WESTWALL] && _objects[O_WESTWALL]->isGravLift();
+ 	}
+ 	updateSprite(part);
++	if (_save)
++		_save->geometryChanged();
+ }
+ 
+ /**
+@@ -393,6 +407,7 @@ int Tile::openDoor(TilePart part, BattleUnit *unit, BattleActionType reserve, bo
+ 	{
+ 		if (unit && cost.Time && !cost.haveTU())
+ 			return 4;
++		_save->geometryChanged();
+ 		_objectsCache[part].currentFrame = 1; // start opening door
+ 		updateSprite((TilePart)part);
+ 		return 1;
+@@ -412,6 +427,7 @@ int Tile::closeUfoDoor()
+ 	{
+ 		if (isUfoDoorOpen((TilePart)part))
+ 		{
++			_save->geometryChanged();
+ 			_objectsCache[part].currentFrame = 0;
+ 			retval = 1;
+ 			updateSprite((TilePart)part);
+diff --git a/src/Savegame/Tile.h b/src/Savegame/Tile.h
+index 8cf11bdc953113d6320356313006615aaa2a76e0..83470842585d5741965744e023ec44f294463ddc 100644
+--- a/src/Savegame/Tile.h
++++ b/src/Savegame/Tile.h
+@@ -329,10 +329,7 @@ public:
+ 	/**
+ 	 * Set a unit on this tile.
+ 	 */
+-	void setUnit(BattleUnit *unit)
+-	{
+-		_unit = unit;
+-	}
++	void setUnit(BattleUnit *unit);
+ 
+ 	/**
+ 	 * Get the (alive) unit on this tile.
+diff --git a/src/Ufopaedia/StatsForNerdsState.cpp b/src/Ufopaedia/StatsForNerdsState.cpp
+index 1ad61f5ef01eac6ad9d8661ecc9d9839094e67b9..2beb9c2f965963486a8db0dd8cb0a1daa79f8afe 100644
+--- a/src/Ufopaedia/StatsForNerdsState.cpp
++++ b/src/Ufopaedia/StatsForNerdsState.cpp
+@@ -1896,6 +1896,15 @@ void StatsForNerdsState::initItemList()
+ 	addInteger(ss, itemRule->getSprayWaypoints(), "sprayWaypoints");
+ 
+ 	addInteger(ss, itemRule->getShotgunPellets(), "shotgunPellets");
++	if (itemRule->getShotgunPellets() > 0)
++	{
++		addInteger(ss, itemRule->getShotgunSpecialPellets(), "shotgunSpecialPellets", -1);
++		addBoolean(ss, itemRule->getShotgunFollowThrough(), "shotgunFollowThrough", false);
++		const auto *normal = itemRule->getShotgunNormalDamageType();
++		addDamageType(ss, normal->ResistType, "shotgunNormalDamageType",
++			normal == itemRule->getDamageType() ? normal->ResistType : DAMAGE_TYPES);
++		addInteger(ss, itemRule->getShotgunNormalPower(), "shotgunNormalPower", itemRule->getPower());
++	}
+ 	addInteger(ss, itemRule->getShotgunBehaviorType(), "shotgunBehavior", 0, false, "STR_SHOTGUN_BEHAVIOR_OXCE", 1);
+ 	addIntegerPercent(ss, itemRule->getShotgunSpread(), "shotgunSpread", 100);
+ 	addIntegerPercent(ss, itemRule->getShotgunChoke(), "shotgunChoke", 100);
+@@ -1934,6 +1943,11 @@ void StatsForNerdsState::initItemList()
+ 
+ 	addInteger(ss, itemRule->getMinRange(), "minRange");
+ 	addInteger(ss, itemRule->getMaxRange(), "maxRange", 200);
++	addBoolean(ss, itemRule->getPierceKeepWalls(), "pierceKeepWalls");
++	addInteger(ss, itemRule->getPierceWallBreakChance(), "pierceWallBreakChance", 0);
++	addInteger(ss, itemRule->getPierceType(), "pierceType", 0);
++	addInteger(ss, itemRule->getPiercePowerCap(), "piercePowerCap", 0);
++	addInteger(ss, itemRule->getPierceAOEDamageType(), "pierceAOEDamageType", DT_AP);
+ 	int aimRangeDefault = itemBattleType == BT_PSIAMP ? 0 : 200;
+ 	addInteger(ss, itemRule->getAimRange(), "aimRange", aimRangeDefault);
+ 	addInteger(ss, itemRule->getAutoRange(), "autoRange", 7);
+@@ -2390,6 +2404,7 @@ void StatsForNerdsState::initItemList()
+ 		addInteger(ss, itemRule->getSpecialIconSprite(), "specialIconSprite", -1);
+ 		addSpriteResourcePath(ss, mod, "SPICONS.DAT", itemRule->getSpecialIconSprite());
+ 		addInteger(ss, itemRule->getBulletSprite(), "bulletSprite", -1);
++		addInteger(ss, itemRule->getShotgunPelletSprite(), "shotgunPelletSprite", -1);
+ 		addSingleString(ss, itemRule->getMediKitCustomBackground(), "medikitBackground");
+ 
+ 		addSection("{Sounds}", "", _white);
+@@ -2403,6 +2418,10 @@ void StatsForNerdsState::initItemList()
+ 		addSoundVectorResourcePaths(ss, mod, "BATTLE.CAT", itemRule->getFireSoundRaw());
+ 		addVectorOfIntegers(ss, itemRule->getHitSoundRaw(), "hitSound");
+ 		addSoundVectorResourcePaths(ss, mod, "BATTLE.CAT", itemRule->getHitSoundRaw());
++		addVectorOfIntegers(ss, itemRule->getShotgunPelletSoundRaw(), "shotgunPelletSound");
++		addSoundVectorResourcePaths(ss, mod, "BATTLE.CAT", itemRule->getShotgunPelletSoundRaw());
++		addIntegerPercent(ss, itemRule->getShotgunPelletVolume(), "shotgunPelletVolume", 50);
++		addInteger(ss, itemRule->getShotgunPelletSoundLimit(), "shotgunPelletSoundLimit", 4);
+ 		addVectorOfIntegers(ss, itemRule->getHitMissSoundRaw(), "hitMissSound");
+ 		addSoundVectorResourcePaths(ss, mod, "BATTLE.CAT", itemRule->getHitMissSoundRaw());
+ 		addVectorOfIntegers(ss, itemRule->getMeleeSoundRaw(), "meleeSound");
+@@ -2420,6 +2439,7 @@ void StatsForNerdsState::initItemList()
+ 
+ 		addSection("{Animations}", "", _white);
+ 		addInteger(ss, itemRule->getHitAnimation(), "hitAnimation");
++		addInteger(ss, itemRule->getShotgunPelletHitAnimation(), "shotgunPelletHitAnimation", itemRule->getHitAnimation());
+ 		addInteger(ss, itemRule->getHitAnimationFrames(), "hitAnimFrames", -1);
+ 		addInteger(ss, itemRule->getHitMissAnimation(), "hitMissAnimation", -1);
+ 		addInteger(ss, itemRule->getHitMissAnimationFrames(), "hitMissAnimFrames", -1);

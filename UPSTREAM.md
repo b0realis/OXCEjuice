@@ -1,6 +1,13 @@
 # OXCE review notes for Yankes and Meridian
 
-**Please review the shotgun change first.** It fixes a lost-hit case and a
+Experimental 8 builds [OXCE 8.7.2 at `b98e252`](https://github.com/MeridianOXC/OpenXcom/commit/b98e252dac417ffed339aa76c0c2211a26bfe962) with one standalone patch.
+
+**For a single integrated diff**, start with [unified-projectiles.patch](unified-projectiles.patch)
+on clean OXCE. The [review guide](UNIFIED.md) follows one shot from launch
+through cover, impact and XP. This preserves the classic renderer and gives
+a lone bullet and every shotgun pellet the same contact resolver.
+
+**For separate proposals, please review the shotgun change first.** It fixes a lost-hit case and a
 cover exploit on [OXCE 8.7.1, f0134ef](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782).
 [Piercing](piercing.patch) is an independent proposal inspired by pWWWa.
 Either patch can be applied or removed first.

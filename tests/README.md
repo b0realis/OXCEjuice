@@ -2,9 +2,9 @@
 
 This optional test drives OXCE's New Battle generator, projectile states, map drawing
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
-UFO game files. Neither patch installs these test files.
+UFO game files. The source patches leave the test files separate.
 
-The complete run on the pinned OXCE revision used **796 game launches**
+The complete run on each tested OXCE revision used **796 game launches**
 for **3,246 firing actions**. A three-shell burst counts as one action.
 Six launches only test ruleset loading. Each build with the shotgun patch
 accepts 4,096 pellets and rejects −1 and 4,097 with the offending item ID.
@@ -18,7 +18,7 @@ covers a separate set of unmodified mod weapons, playback and training.
 | Stock OXCE | 33 | 362 | Establish controls and reproduce the original wall and map-edge cases. |
 | Shotgun only | 217 | 1,267 | Check independent paths, mixed damage, XP, payloads and presentation. Confirm that the piercing option has no effect. |
 | Piercing only | 146 | 167 | Check single rounds, intact walls, permanent marks and stock shotguns. |
-| Both patches | 400 | 1,450 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
+| Both independent patches or the unified patch alone | 400 | 1,450 | Repeat the shotgun suite, then test independent piercing budgets, shared openings and mixed bursts. |
 
 ### Compatibility with the previous piercing build
 
@@ -43,10 +43,12 @@ The data directory should contain the MAPS, TERRAIN and other game folders.
 set -e
 oxce=/path/to/OpenXcom
 ufo=/path/to/UFO
-base=f0134ef8065799c7723953d64b565f7832bfd782
+base=b98e252dac417ffed339aa76c0c2211a26bfe962
 work=$(mktemp -d)
 echo "Test builds in $work"
-for variant in stock patched piercing both
+# Experimental 8 uses the unified patch. Set combined=both for the independent pair.
+combined=unified
+for variant in stock patched piercing "$combined"
 do
     src="$work/$variant"
     mkdir "$src"
@@ -54,6 +56,7 @@ do
     # Honour OXCE's .gitattributes for CRLF Visual Studio project files.
     git -C "$src" init -q
     case "$variant" in
+        unified) git -C "$src" apply --whitespace=error-all "$PWD/unified-projectiles.patch" ;;
         patched|both) git -C "$src" apply --whitespace=error-all "$PWD/shotgun.patch" ;;
     esac
     case "$variant" in
@@ -70,8 +73,12 @@ do
 done
 python3 tests/check.py "$work/stock/build/bin/openxcom" \
     "$work/patched/build/bin/openxcom" "$ufo" \
-    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom"
+    "$work/piercing/build/bin/openxcom" "$work/${combined:-unified}/build/bin/openxcom"
 ~~~
+
+The fourth slot uses the [single upstream patch](../UNIFIED.md) by default.
+Use the same upstream revision for all four builds. To repeat the run on
+OXCE 8.7.1 set `base=f0134ef8065799c7723953d64b565f7832bfd782`.
 
 Each copy uses a test entry point in place of the usual menu. Supply any additional
 CMake flags your installation needs to link SDL and its codecs. The runner creates a
@@ -275,7 +282,7 @@ original game data are bundled here.
 
 ~~~sh
 python3 tests/mods.py "$work/patched/build/bin/openxcom" \
-    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom" \
+    "$work/piercing/build/bin/openxcom" "$work/${combined:-unified}/build/bin/openxcom" \
     xp=/profiles/piratez xf=/profiles/files fm=/profiles/final 40k=/profiles/40k
 ~~~
 
@@ -391,7 +398,7 @@ single projectile.
 ~~~sh
 python3 tests/benchmark.py "$work/stock/build/bin/openxcom" \
     "$work/patched/build/bin/openxcom" "$ufo" \
-    "$work/piercing/build/bin/openxcom" "$work/both/build/bin/openxcom"
+    "$work/piercing/build/bin/openxcom" "$work/${combined:-unified}/build/bin/openxcom"
 ~~~
 
 The timer starts just before projectile creation and stops when the state

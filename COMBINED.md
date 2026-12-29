@@ -1,15 +1,16 @@
 # Shotguns and piercing together
 
-[Install both patches](INSTALL.md#2-apply-the-patch) on the same OXCE checkout
-and rebuild once. They apply in either order. The shotgun patch chooses which
-pellets carry a payload. The piercing patch decides whether each eligible
+Experimental 8 includes both features in [one patch](UNIFIED.md). Apply that file
+alone. For separate review, [install the two independent patches](INSTALL.md#2-apply-the-patch)
+on a different clean checkout in either order. The shotgun rules choose which
+pellets carry a payload. The piercing rules decide whether each eligible
 projectile has enough power to travel beyond a hit.
 
 | Installed | Ordinary projectile | Weapon with a positive `shotgunPellets` count |
 | --- | --- | --- |
 | Shotgun only | Stock OXCE | Independent spread, special payloads and optional follow-through |
 | Piercing only | Optional piercing | Stock OXCE shotgun, even with a count of one |
-| Both | Optional piercing | Each special pellet can pierce independently |
+| Unified or both independent patches | Optional piercing | Each special pellet can pierce independently |
 
 Both new ways through cover default to **off**. A mod that already uses
 explosive shotgun ammo should still review its loadouts. Unless a parent rule
@@ -18,7 +19,7 @@ sets a different count, **all** pellets are special and can explode or spawn.
 ## Try a mixed shell
 
 Copy [CombinedTest](test-mod/CombinedTest) into a separate UFO profile's
-`mods` directory. Linux Test 7 includes it. Enable **Combined test** alone
+`mods` directory. Experimental 8 includes it. Enable **Combined test** alone
 and equip a rifle in New Battle. All four demos change the same clip.
 
 The [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul)

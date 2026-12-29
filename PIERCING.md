@@ -228,7 +228,7 @@ change the next damage roll.
 
 ### Two penetrating pellets, six ordinary pellets
 
-Requires both patches. Replace the test rules with this loadout.
+Use the [unified patch](UNIFIED.md) or both independent patches. Replace the test rules with this loadout.
 
 ```yaml
 items:
