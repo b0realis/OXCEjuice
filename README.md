@@ -162,6 +162,8 @@ git status --short
 
 [**Trace a shot in C++**](UNIFIED.md#where-to-start-the-review) · [Build and reverse patches](INSTALL.md) · [Run the harness](tests/README.md#build-the-test-configurations) · [Upstream review notes](UPSTREAM.md)
 
+The [airburst and ammunition range design](AIRBURST.md) is deferred. Experimental 9 does not include these options.
+
 <a name="four-shots-with-the-ufo-rifle"></a>
 
 ## Five replays with the UFO rifle
