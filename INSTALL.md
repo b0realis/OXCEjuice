@@ -228,7 +228,7 @@ The included mod uses different trails and laser flashes for easy comparison.
 To try the defaults, comment out the five lines below `shotgunPellets: 7`
 in `ShotgunTest/Ruleset/shotgun_test.rul` and restart.
 Set `shotgunPelletSoundLimit: 0` to hear just the final hit. See the
-[shotgun rules](README.md#shotgun-rules-for-modders) for more examples.
+[shotgun rules](MODDING.md#choose-the-payload) for more examples.
 Disable the test mod after the check.
 Review any multi-pellet ammo with a blast radius or spawn effect before playing.
 Each pellet now carries those effects by default. Use `shotgunSpecialPellets: 1`

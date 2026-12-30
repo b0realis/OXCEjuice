@@ -47,7 +47,7 @@ A single round plays at most one quiet copy of its impact sample across
 all its crossings. It uses the first configured sound, so it never draws
 a combat random number. In mono, single rounds keep only the usual final
 sound because stock OXCE cannot attenuate that extra sample. Pellet groups
-use their existing [sound limits](README.md#shotgun-rules-for-modders).
+use their existing [sound limits](MODDING.md#sound-and-graphics).
 
 Wall impacts and exit sprays last six 32 ms frames (192 ms). Small entry
 flashes last four (128 ms). Within a tile, matching effects up to four voxels

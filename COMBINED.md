@@ -163,5 +163,5 @@ in the shotgun patch. No manual build flag is needed. Removing either patch
 and rebuilding leaves the other usable. The [four-build suite](tests/README.md)
 checks these paths against stock OXCE.
 
-Further reading · [Shotgun rules and presentation](README.md#shotgun-rules-for-modders)
+Further reading · [Shotgun rules and presentation](MODDING.md#choose-the-payload)
 · [Piercing rules and costs](PIERCING.md#rules) · [Install and reverse](INSTALL.md)

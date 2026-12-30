@@ -1,6 +1,26 @@
-# OXCEjuice and OpenXcom3D
+# OXCEjuice and OXCE3D
 
-**Port the timing fix first. Keep Oxce3D's training rules and leave piercing opt-in.**
+## Juice Experimental 2 · current port
+
+[OXCEjuice Experimental 9](https://github.com/b0realis/OXCEjuice/releases/tag/v8.7.2-juice-test.9) adds the projectile and blast rules to classic OXCE. The separate [OXCE3D 1.21 Juice Experimental 2](https://github.com/b0realis/OXCE3D/releases/tag/v1.21-juice-experimental.2) already includes them in classic ISO, 3DIso and first person. Use [the fork’s own code](https://github.com/b0realis/OXCE3D/tree/v1.21-juice-experimental.2) for 3D work. Applying a classic patch over that tree would duplicate changes.
+
+The [ammo examples](MODDING.md) and [blast controls](EXPLOSIONS.md) apply to both. The 3D fork retains its cameras, hitbox options, dual weapons and shared experience cap. Compare outcomes between views with the **same hitbox setting**. Changing the collision model can legitimately change a hit. For installation and 3D-specific behaviour see the [fork guide](https://github.com/b0realis/OXCE3D/blob/v1.21-juice-experimental.2/docs/JUICE.md).
+
+### What the three views agreed on
+
+- **Blast suite.** Each view ran 75 actions and two invalid-rule checks for each of the stock, sprite and voxel hitbox configurations. With the configuration held fixed, the recorded results matched between views, including final gameplay RNG.
+- **Facing.** In a controlled test, seven direct explosive hits against a protected front and unprotected underside cost 280 HP with directional hits off and 0 HP with them on.
+- **40K incendiary clip.** At three tiles, the original six-pellet clip caused six blasts and 86 HP loss. One special pellet left five direct pellets and caused 48 HP loss. One total pellet caused 18 HP loss. All three spent one round and 12 TU. The 12 replays covered all three views plus skipped flight. [Rules and the classic comparison](MODDING.md#the-arbites-shotgun-in-warhammer-40000)
+
+These were controlled encounters. They cover the tested weapons and settings. For a discrepancy, record the mod version, weapon, clip, camera, hitbox mode, flight speed and both blast options.
+
+---
+
+## Historical notes before the port
+
+The following measurements and recommendations describe earlier OpenXcom3D builds **before** the Juice integration. They explain why a direct patch application was unsuitable. The old skip differences and missing features below describe those baselines.
+
+**Original recommendation** · Port the timing fix first. Keep Oxce3D's training rules and leave piercing opt-in.
 The sampled mod rules loaded successfully in both engines. A direct patch
 would conflict with the existing 3D combat code and change how quickly
 soldiers gain experience.
@@ -39,7 +59,7 @@ and training rules in the comparison.
 A dry run on 1.21 found patch conflicts in 16 distinct source files
 across the two patches. These builds have separate renderers. Juice's [wall replays](README.md#five-replays-with-the-ufo-rifle)
 are classic OXCE. The 1.21 check covers existing pellet flight only.
-Oxce3D has yet to implement Juice piercing or saved wall marks.
+That build predated Juice piercing and saved wall marks.
 
 - Emit a single world-space contact from the simulation with the entry
   voxel, face, outcome and first clear exit if one exists. Project it in
