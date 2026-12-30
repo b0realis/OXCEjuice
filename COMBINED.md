@@ -1,6 +1,6 @@
 # Shotguns and piercing together
 
-Experimental 8 includes both features in [one patch](UNIFIED.md). Apply that file
+Experimental 9 includes both features in [one patch](UNIFIED.md). Apply that file
 alone. For separate review, [install the two independent patches](INSTALL.md#2-apply-the-patch)
 on a different clean checkout in either order. The shotgun rules choose which
 pellets carry a payload. The piercing rules decide whether each eligible
@@ -19,7 +19,7 @@ sets a different count, **all** pellets are special and can explode or spawn.
 ## Try a mixed shell
 
 Copy [CombinedTest](test-mod/CombinedTest) into a separate UFO profile's
-`mods` directory. Experimental 8 includes it. Enable **Combined test** alone
+`mods` directory. Experimental 9 includes it. Enable **Combined test** alone
 and equip a rifle in New Battle. All four demos change the same clip.
 
 The [fully commented clip](test-mod/CombinedTest/Ruleset/combined_test.rul)

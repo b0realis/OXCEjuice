@@ -1,11 +1,13 @@
 # OXCE review notes for Yankes and Meridian
 
-Experimental 8 builds [OXCE 8.7.2 at `b98e252`](https://github.com/MeridianOXC/OpenXcom/commit/b98e252dac417ffed339aa76c0c2211a26bfe962) with one standalone patch.
+Experimental 9 builds [OXCE 8.7.2 at `b98e252`](https://github.com/MeridianOXC/OpenXcom/commit/b98e252dac417ffed339aa76c0c2211a26bfe962) with one standalone patch.
 
 **For a single integrated diff**, start with [unified-projectiles.patch](unified-projectiles.patch)
 on clean OXCE. The [review guide](UNIFIED.md) follows one shot from launch
 through cover, impact and XP. This preserves the classic renderer and gives
 a lone bullet and every shotgun pellet the same contact resolver.
+
+For Mumble’s two blast proposals, [explosions.patch](explosions.patch) contains just the OXCE settings, mod rules and damage changes. [Review the behaviour and tests](EXPLOSIONS.md). Apply it to stock OXCE alone. The unified patch already includes it.
 
 **For separate proposals, please review the shotgun change first.** It fixes a lost-hit case and a
 cover exploit on [OXCE 8.7.1, f0134ef](https://github.com/MeridianOXC/OpenXcom/commit/f0134ef8065799c7723953d64b565f7832bfd782).

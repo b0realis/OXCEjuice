@@ -4,7 +4,7 @@ This optional test drives OXCE's New Battle generator, projectile states, map dr
 and damage handling. It needs Python 3, OXCE's normal build dependencies and your own
 UFO game files. The source patches leave the test files separate.
 
-The complete run on each tested OXCE revision used **796 game launches**
+The standard comparison on OXCE 8.7.2 uses **796 game launches**
 for **3,246 firing actions**. A three-shell burst counts as one action.
 Six launches only test ruleset loading. Each build with the shotgun patch
 accepts 4,096 pellets and rejects −1 and 4,097 with the offending item ID.
@@ -33,7 +33,7 @@ We repeated the same 192 comparisons for the new wall effects against the
 previous piercing build. Damage, TU, XP, flight ticks and combat RNG matched
 again. The pixel checks below exercise the differences in the rendered map.
 
-## Build four clean configurations
+## Build the test configurations
 
 Run the following from the OXCEjuice directory on macOS or Linux. Change the first two
 paths to point at a local upstream checkout and the original UFO data directory.
@@ -46,9 +46,9 @@ ufo=/path/to/UFO
 base=b98e252dac417ffed339aa76c0c2211a26bfe962
 work=$(mktemp -d)
 echo "Test builds in $work"
-# Experimental 8 uses the unified patch. Set combined=both for the independent pair.
+# Experimental 9 uses the unified patch. Set combined=both for the independent pair.
 combined=unified
-for variant in stock patched piercing "$combined"
+for variant in stock patched piercing explosions "$combined"
 do
     src="$work/$variant"
     mkdir "$src"
@@ -56,6 +56,7 @@ do
     # Honour OXCE's .gitattributes for CRLF Visual Studio project files.
     git -C "$src" init -q
     case "$variant" in
+        explosions) git -C "$src" apply --whitespace=error-all "$PWD/explosions.patch" ;;
         unified) git -C "$src" apply --whitespace=error-all "$PWD/unified-projectiles.patch" ;;
         patched|both) git -C "$src" apply --whitespace=error-all "$PWD/shotgun.patch" ;;
     esac
@@ -77,7 +78,7 @@ python3 tests/check.py "$work/stock/build/bin/openxcom" \
 ~~~
 
 The fourth slot uses the [single upstream patch](../UNIFIED.md) by default.
-Use the same upstream revision for all four builds. To repeat the run on
+Use the same upstream revision for every build. To repeat the run on
 OXCE 8.7.1 set `base=f0134ef8065799c7723953d64b565f7832bfd782`.
 
 Each copy uses a test entry point in place of the usual menu. Supply any additional
@@ -269,6 +270,16 @@ XP on the Reaper before the per-unit correction. With the same ten pellets
 the count fell to ten applications and two XP. The first run counted the
 Reaper's four tiles separately for each of the three explosions.
 
+## Blast tests
+
+Run after building the default configurations above. The first binary uses `explosions.patch` alone. The optional second binary must be the unified build.
+
+~~~sh
+python3 tests/explosions.py "$ufo" "$work/explosions/build/bin/openxcom" "$work/unified/build/bin/openxcom"
+~~~
+
+The suite compares played and skipped shots, including final combat RNG. A 50-power shot against 30 effective armour must deal 20 HP. With two ×2 modifiers it deals 80. The script can still force 7. A rotated unit takes 0, 20, 45 and 30 HP from front, left, rear and right hits. It remembers the attacker even when the plate stops the shot. Ground grenades, adjacent units, a wall impact and `IgnoreDirection` are controls. The unified run also exercises two explosive pellets and the explicit Tile override.
+
 ## Mod checks
 
 Run the optional mod suite with the same four-build workspace. Supply
@@ -285,6 +296,8 @@ python3 tests/mods.py "$work/patched/build/bin/openxcom" \
     "$work/piercing/build/bin/openxcom" "$work/${combined:-unified}/build/bin/openxcom" \
     xp=/profiles/piratez xf=/profiles/files fm=/profiles/final 40k=/profiles/40k
 ~~~
+
+With Experimental 9, add `--blast-options` to that command to repeat the HE check with Unit mode and directional armour enabled in the unified build.
 
 Each row uses the installed weapon and compatible clip with **controlled**
 120-power ammo overrides. HE fires three special pellets with radius two.

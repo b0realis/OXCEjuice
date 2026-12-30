@@ -1,7 +1,7 @@
-# Add shotgun flight or piercing to clean OXCE
+# Add shotguns, piercing or blast rules to clean OXCE
 
 This guide builds **OpenXcom Extended 8.7.2** with independent shotgun flight,
-optional projectile piercing, or both. The game keeps its isometric view.
+optional piercing and blast controls. The game keeps its isometric view.
 No OpenXcom3D installation or save conversion is required.
 
 **Already building OXCE?** Put the `OXCEjuice` folder beside your clean checkout.
@@ -45,6 +45,7 @@ workspace/
 └── OXCEjuice/
     ├── shotgun.patch
     ├── piercing.patch
+    ├── explosions.patch
     ├── unified-projectiles.patch
     └── test-mod/ShotgunTest/
 ```
@@ -56,14 +57,22 @@ Windows project file line endings. The first command checks the source without
 changing it. If that check fails, stop. Reverse any older patch with the exact
 file originally applied, or start from a clean checkout.
 
-**Experimental 8 and upstream review**
+**Experimental 9 and upstream review**
 
-This [single patch](UNIFIED.md) includes shotgun and piercing support. Apply it
-alone on a fresh checkout. Skip the other three blocks.
+This [single patch](UNIFIED.md) includes all three features. Apply it alone on a fresh checkout.
 
 ```sh
 git apply --check --whitespace=error-all ../OXCEjuice/unified-projectiles.patch
 git apply --whitespace=error-all ../OXCEjuice/unified-projectiles.patch
+```
+
+**Explosions only**
+
+Use this [standalone patch](EXPLOSIONS.md) on a fresh checkout. It overlaps the other patches. Use the unified version above to combine the features.
+
+```sh
+git apply --check --whitespace=error-all ../OXCEjuice/explosions.patch
+git apply --whitespace=error-all ../OXCEjuice/explosions.patch
 ```
 
 **Shotgun only**
@@ -95,7 +104,7 @@ git status --short
 ```
 
 `git diff --check` should print nothing. The shotgun patch changes the 20 files
-in this table. The unified patch covers 27 files in total. Both the piercing
+in this table. The unified patch covers 36 files in total. Both the piercing
 and unified patches add `src/Battlescape/ProjectilePenetration.h` and `.cpp`.
 Keep these new files when moving or committing the change. CMake and the
 Visual Studio project include them.
@@ -162,6 +171,8 @@ For a separate test installation, create `build-shotgun\bin` beside the
 the `common`, `standard`, `UFO` and `TFTD` folders from `OpenXcom\bin`.
 
 ## 4. Verify the change in a battle
+
+**For blast testing**, open [the New Battle walkthrough](EXPLOSIONS.md#try-it-in-new-battle). No rifle demo is required. With only the explosion patch you can skip the shotgun instructions below.
 
 **Piercing is disabled by default.** To try it alone use the [rifle clip
 example](PIERCING.md#try-it-in-ufo) in the optional test mod below. For both
@@ -232,8 +243,7 @@ comparisons, see the [automated test instructions](tests/README.md).
 
 ## 5. Undo the patch
 
-For the unified preview, use `unified-projectiles.patch` in both commands below
-and reverse it once. For the independent versions, either patch can be removed
+For a single patch, substitute its filename in both commands below and reverse it once. For the independent versions, either patch can be removed
 first. To remove piercing, substitute
 `piercing.patch` in both commands below. To remove both, repeat with the other file.
 

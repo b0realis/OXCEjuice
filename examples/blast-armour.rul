@@ -1,0 +1,19 @@
+# UFO example for Experimental 9. Use in a disposable New Battle profile.
+# Change fixedUserOptions to recommendedUserOptions to let players choose.
+fixedUserOptions:
+  oxceBlastHitMode: 1                   # 0 Auto, 1 once per unit, 2 once per tile
+  oxceDirectionalExplosiveHits: true    # Direct projectiles use the hull facing
+
+units:
+  - type: STR_TANK_CANNON
+    blastDamageModifier: 0.5            # Halve post-armour HP damage
+  - type: STR_REAPER_TERRORIST
+    blastDamageModifier: 2.0            # Double it against this large creature
+
+items:
+  - type: STR_ROCKET_LAUNCHER
+    blastVsLargeModifier: 1.25          # Fallback for rockets with no value
+  - type: STR_LARGE_ROCKET
+    blastVsLargeModifier: 2.0           # Replaces the launcher's 1.25
+  - type: STR_GRENADE
+    blastVsLargeModifier: 0.5           # Hand grenades carry their own settings

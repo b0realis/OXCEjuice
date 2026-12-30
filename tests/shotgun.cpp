@@ -20,6 +20,7 @@
 #include "Battlescape/Camera.h"
 #include "Engine/Palette.h"
 #include "Battlescape/Explosion.h"
+#include "Battlescape/ExplosionBState.h"
 #include "Battlescape/Map.h"
 #include "Battlescape/Pathfinding.h"
 #include "Battlescape/Projectile.h"
@@ -184,12 +185,16 @@ int main(int argc, char **argv) try
 	const bool aimAtWall = scene == "aimWall" || scene == "forceWall";
 	const bool replace = scene == "replace";
 	const bool twoWalls = scene == "bothSides" || scene == "breach";
+	const bool grenade = scene == "groundGrenade";
+	const bool hull = grenade || scene == "blastHull";
+	const bool facing = scene == "blastFacing";
+	const bool blastWall = scene == "blastWall";
 	const bool insert = scene == "insert" || scene == "insertArc" || scene == "behind" || twoWalls;
 	const bool line = scene == "line" || scene == "wideLine" || scene == "arc"
 		|| scene == "rear" || scene == "armour" || scene == "ally" || scene == "allyKill";
-	if (scene == "large" || scene == "raisedReaper" || scene == "wideLine")
+	if (hull || scene == "large" || scene == "raisedReaper" || scene == "wideLine")
 		target = addUnit("STR_REAPER_TERRORIST");
-	else if (line)
+	else if (line || facing || blastWall)
 		target = addUnit("STR_SECTOID_SOLDIER");
 	const bool mixedKill = scene == "apKill" || scene == "heKill";
 	const bool twoEnemies = scene == "pair" || scene == "flank";
@@ -273,7 +278,7 @@ int main(int argc, char **argv) try
 	else if (setting("TEST_WALL") || scene == "chain")
 	{
 		barrier = placeWall(battle, start, end, wall, retained);
-		const bool solid = replace || insert || scene == "solid" || scene == "lob";
+		const bool solid = replace || insert || blastWall || scene == "solid" || scene == "lob";
 		if (scene == "plates" || retained || scene == "objective" || feedback || solid || aimAtWall || scene == "guided")
 		{
 			int id, set;
@@ -326,6 +331,10 @@ int main(int argc, char **argv) try
 			wall->setMapData(barrier, id, set, O_WESTWALL);
 			secondary->setMapData(barrier, id, set, O_WESTWALL);
 		}
+		// Put the bystander beside the last clear tile before the wall.
+		// The rocket still flies straight down the original shooting lane.
+		if (blastWall)
+			require(battle->setUnitPosition(target, start + Position(4, 1, 0)), "splash placement");
 		Options::forceFire = true;
 		testGame.setCtrlPressedFlag(scene != "aimWall");
 	}
@@ -421,6 +430,9 @@ int main(int argc, char **argv) try
 		}
 		actor->resetTimeUnitsAndEnergy();
 		actor->setDirection(2);
+		// Shoot east. Turn the same target to present front, left, rear, right.
+		if (facing || hull)
+			target->setDirection((6 + n * 2) % 8);
 		ammo.setAmmoQuantity(20);
 		BattleAction action;
 		action.actor = actor;
@@ -460,14 +472,29 @@ int main(int argc, char **argv) try
 		// New Battle setup, rendering and deliberate frame delays.
 		using Clock = std::chrono::steady_clock;
 		const auto begin = timed ? Clock::now() : Clock::time_point();
-		queue->statePushFront(new ProjectileFlyBState(queue, action));
-		require(map->getProjectile(), "rifle did not fire");
-		if (trail && *trail)
-			require(map->getProjectile()->getParticle(0) == mod->getItem(trail, true)->getBulletSprite(),
-			        "wrong trail on the camera pellet");
-		// On unpatched OXCE the map always follows the lead pellet.
-		const Position entry = map->getProjectile()->getPosition(100000);
+		if (facing)
+			actor->setTurnsSinceSpottedByFaction(target->getFaction(), 255);
+		Position entry;
+		if (grenade)
+		{
+			// A real grenade in the occupied tile has no projectile contact.
+			auto *bomb = battle->createItemForTile("STR_GRENADE", target->getTile());
+			entry = end.toVoxel() + Position(8, 8, 2);
+			queue->statePushFront(new ExplosionBState(queue, entry, BattleActionAttack{BA_NONE, actor, bomb, bomb}));
+		}
+		else
+		{
+			queue->statePushFront(new ProjectileFlyBState(queue, action));
+			require(map->getProjectile(), "weapon did not fire");
+			if (trail && *trail)
+				require(map->getProjectile()->getParticle(0) == mod->getItem(trail, true)->getBulletSprite(),
+				        "wrong trail on the camera pellet");
+			// On unpatched OXCE the map always follows the lead pellet.
+			entry = map->getProjectile()->getPosition(100000);
+		}
 		const Position last = entry.toTile();
+		if (blastWall)
+			require(last == wall->getPosition(), "rocket missed the wall");
 		if (!drums.empty())
 			require(last == drums.front()->getPosition(), "missed fuel drum");
 		bool checked = false;
@@ -597,6 +624,9 @@ int main(int argc, char **argv) try
 		if (timed)
 			std::cout << "shot_ns " << std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count() << '\n';
 		require(!map->getProjectile() && map->getExplosions()->empty(), "orphaned shot");
+		if (facing)
+			require(actor->getTurnsSinceSpottedByFaction(target->getFaction()) == 0,
+			        "direct explosive hit failed to reveal the shooter");
 		if (scene == "impactClock")
 			require(impactTicks > 10, "missing in-flight animation");
 		if (scene == "exit" && !skip)
@@ -651,12 +681,13 @@ int main(int argc, char **argv) try
 			}
 		}
 #endif
-		require(20 - ammo.getAmmoQuantity() == (burst ? 3 : 1), "wrong ammo cost");
+		require(20 - ammo.getAmmoQuantity() == (grenade ? 0 : burst ? 3 : 1), "wrong ammo cost");
 		const int strikes = target->getStatistics()->hitCounter - priorHits;
 		const auto gained = *actor->getExpStats() - xp;
 		// An aimed blast can train on two hostiles. Extras share one further point.
 		require(!insert || placed, "missed wall insertion");
-		const int cap = (twoEnemies || scene == "training") ? 3 : 2;
+		// Legacy blasts can award XP per occupied tile on a 2x2 hull.
+		const int cap = hull ? 5 : (twoEnemies || scene == "training") ? 3 : 2;
 		require(gained.firing <= cap * (burst ? 3 : 1), "pellet XP cap exceeded");
 		require(strikes <= std::max(1, clip->getShotgunPellets()) * (burst ? 3 : 1), "duplicate hits");
 		for (size_t i = oldUnits; i < battle->getUnits()->size(); ++i)

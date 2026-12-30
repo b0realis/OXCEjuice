@@ -1,0 +1,703 @@
+diff --git a/bin/common/Language/OXCE/en-GB.yml b/bin/common/Language/OXCE/en-GB.yml
+index 5ebb7124d948bc95396a6d8595f0edff5495f799..262c11467f4a04a38b4f34c55d5a59794e296662 100644
+--- a/bin/common/Language/OXCE/en-GB.yml
++++ b/bin/common/Language/OXCE/en-GB.yml
+@@ -412,6 +412,13 @@ en-GB:
+   STR_AUTO_NIGHT_VISION_THRESHOLD_DESC: "If darker than this threshold, toggle Night Vision on automatically."
+   STR_SHOW_ACCURACY_ON_CROSSHAIR: "Show accuracy on crosshair"
+   STR_SHOW_ACCURACY_ON_CROSSHAIR_DESC: "{ALT}0>{ALT}Never {ALT}1>{ALT}Only if UFO Extender accuracy is enabled {ALT}2>{ALT}Always"
++  STR_BLAST_HIT_MODE: "Blast hits"
++  STR_BLAST_HIT_MODE_DESC: "{ALT}Auto>{ALT}One hit per tile. {ALT}Unit>{ALT}One hit at peak strength. {ALT}Tile>{ALT}One hit per tile."
++  STR_BLAST_AUTO: "Auto"
++  STR_BLAST_UNIT: "Unit"
++  STR_BLAST_TILE: "Tile"
++  STR_DIRECTIONAL_EXPLOSIVE_HITS: "Directional explosive hits"
++  STR_DIRECTIONAL_EXPLOSIVE_HITS_DESC: "Direct explosive hits use the armour facing struck. Nearby blasts still follow the usual rules."
+   STR_REACTION_FIRE_THRESHOLD: "Reaction fire threshold"
+   STR_REACTION_FIRE_THRESHOLD_DESC: "Xcom-controlled units will not reaction fire, if their accuracy (for a given target) is below this threshold."
+   STR_AUTO_SELL: "Auto-Sell Manager"
+diff --git a/bin/common/Language/OXCE/en-US.yml b/bin/common/Language/OXCE/en-US.yml
+index c1b494eb4a056e3e87bda54bdaf51d66e13e8fe6..a993be2dd341063991c87b8a203e931e653be6c9 100644
+--- a/bin/common/Language/OXCE/en-US.yml
++++ b/bin/common/Language/OXCE/en-US.yml
+@@ -412,6 +412,13 @@ en-US:
+   STR_AUTO_NIGHT_VISION_THRESHOLD_DESC: "If darker than this threshold, toggle Night Vision on automatically."
+   STR_SHOW_ACCURACY_ON_CROSSHAIR: "Show accuracy on crosshair"
+   STR_SHOW_ACCURACY_ON_CROSSHAIR_DESC: "{ALT}0>{ALT}Never {ALT}1>{ALT}Only if UFO Extender accuracy is enabled {ALT}2>{ALT}Always"
++  STR_BLAST_HIT_MODE: "Blast hits"
++  STR_BLAST_HIT_MODE_DESC: "{ALT}Auto>{ALT}One hit per tile. {ALT}Unit>{ALT}One hit at peak strength. {ALT}Tile>{ALT}One hit per tile."
++  STR_BLAST_AUTO: "Auto"
++  STR_BLAST_UNIT: "Unit"
++  STR_BLAST_TILE: "Tile"
++  STR_DIRECTIONAL_EXPLOSIVE_HITS: "Directional explosive hits"
++  STR_DIRECTIONAL_EXPLOSIVE_HITS_DESC: "Direct explosive hits use the armor facing struck. Nearby blasts still follow the usual rules."
+   STR_REACTION_FIRE_THRESHOLD: "Reaction fire threshold"
+   STR_REACTION_FIRE_THRESHOLD_DESC: "Xcom-controlled units will not reaction fire, if their accuracy (for a given target) is below this threshold."
+   STR_AUTO_SELL: "Auto-Sell Manager"
+diff --git a/src/Battlescape/ExplosionBState.cpp b/src/Battlescape/ExplosionBState.cpp
+index ff9973e6f3c310b3490d193d550848f784b3e7f7..5a8116f3ba032d0f020d329d256679b97be00d86 100644
+--- a/src/Battlescape/ExplosionBState.cpp
++++ b/src/Battlescape/ExplosionBState.cpp
+@@ -206,7 +206,8 @@ void ExplosionBState::init()
+ 	{
+ 		if (_power > 0)
+ 		{
+-			_parent->getSave()->getTileEngine()->explode(_attack, _center, _power, _damageType, _radius, range);
++			_parent->getSave()->getTileEngine()->explode(_attack, _center, _power, _damageType, _radius, range,
++				TileEngine::BlastHits::PerTile, _approach);
+ 
+ 			int powerForAnimation = _power;
+ 			if (itemRule && itemRule->getPowerForAnimation() > 0)
+diff --git a/src/Battlescape/ExplosionBState.h b/src/Battlescape/ExplosionBState.h
+index c112ccbe85a0bea104fe2352d37932b76c0731f6..da5c69299c9568ec679b16fc0f9f5a96614fea72 100644
+--- a/src/Battlescape/ExplosionBState.h
++++ b/src/Battlescape/ExplosionBState.h
+@@ -40,6 +40,7 @@ private:
+ 	int _terrainMeleeTilePart;
+ 	BattleActionAttack _attack;
+ 	Position _center, _before;
++	Position _approach{}; ///< Empty for splash, grenades and terrain chain reactions.
+ 	const RuleDamageType *_damageType;
+ 	Tile *_tile;
+ 	BattleUnit *_targetPsiOrHit;
+@@ -53,6 +54,8 @@ private:
+ 	/// Set new value to reference if new value is not equal -1.
+ 	void optValue(int &oldValue, int newValue) const;
+ public:
++	/// A terrain impact can detonate over an occupied tile. Only V_UNIT counts.
++	void setDirectImpact(Position approach) { _approach = approach; }
+ 	/// Creates a new ExplosionBState class.
+ 	ExplosionBState(BattlescapeGame *parent, LastPositions center, BattleActionAttack attack, Tile *tile = 0, bool lowerWeapon = false, int range = 0, int explosionCounter = 0, int terrainMeleeTilePart = 0);
+ 	/// Cleans up the ExplosionBState.
+diff --git a/src/Battlescape/ProjectileFlyBState.cpp b/src/Battlescape/ProjectileFlyBState.cpp
+index 529b7f282a651381ef279830af12352e82fface8..6b870b444364e327ab1acef5c41cd2c837135f3b 100644
+--- a/src/Battlescape/ProjectileFlyBState.cpp
++++ b/src/Battlescape/ProjectileFlyBState.cpp
+@@ -736,12 +736,15 @@ void ProjectileFlyBState::think()
+ 						offset = -2;
+ 					}
+ 
+-					_parent->statePushFront(new ExplosionBState(
+-						_parent, _parent->getMap()->getProjectile()->getLastPositions(offset),
+-						attack, 0,
+-						noMoreShotsToShoot(),
+-						shotgun ? 0 : _range + _parent->getMap()->getProjectile()->getDistance()
+-					));
++					const auto *path = _parent->getMap()->getProjectile();
++					const auto pos = path->getLastPositions(offset);
++					auto *end = new ExplosionBState(_parent, pos, attack, nullptr,
++						noMoreShotsToShoot(), shotgun ? 0 : _range + path->getDistance());
++					// The final half-tile follows the last leg of a guided shot.
++					// A wall or floor contact can never become a direct unit hit.
++					if (_projectileImpact == V_UNIT && Options::oxceDirectionalExplosiveHits)
++						end->setDirectImpact(path->getPosition(-Position::TileXY / 2) - pos.last);
++					_parent->statePushFront(end);
+ 
+ 					if (_projectileImpact == V_UNIT)
+ 					{
+diff --git a/src/Battlescape/TileEngine.cpp b/src/Battlescape/TileEngine.cpp
+index 12256d3ca17b29cc6dba20cda470737020d8427e..429b0f3ede71c890462cf5b366f4722864f896a4 100644
+--- a/src/Battlescape/TileEngine.cpp
++++ b/src/Battlescape/TileEngine.cpp
+@@ -3137,7 +3137,7 @@ bool TileEngine::awardExperience(BattleActionAttack attack, BattleUnit *target,
+  * @param type damage type of hit.
+  * @return Did unit get hit?
+  */
+-bool TileEngine::hitUnit(BattleActionAttack attack, BattleUnit *target, const Position &relative, int damage, const RuleDamageType *type, bool rangeAtack)
++bool TileEngine::hitUnit(BattleActionAttack attack, BattleUnit *target, const Position &relative, int damage, const RuleDamageType *type, bool rangeAtack, BlastHit blast)
+ {
+ 	if (_save->isPreview())
+ 	{
+@@ -3151,7 +3151,7 @@ bool TileEngine::hitUnit(BattleActionAttack attack, BattleUnit *target, const Po
+ 	const int healthOrig = target->getHealth();
+ 	const int stunLevelOrig = target->getStunlevel();
+ 
+-	target->damage(relative, damage, type, _save, attack);
++	target->damage(relative, damage, type, _save, attack, SIDE_MAX, BODYPART_MAX, blast);
+ 
+ 	const int healthDamage = healthOrig - target->getHealth();
+ 	const int stunDamage = target->getStunlevel() - stunLevelOrig;
+@@ -3335,15 +3335,94 @@ void TileEngine::hit(BattleActionAttack attack, Position center, int power, cons
+  * @param unit The unit that caused the explosion.
+  * @param clipOrWeapon The clip or weapon that caused the explosion.
+  */
+-void TileEngine::explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack)
++void TileEngine::explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack, BlastHits hits, Position approach)
+ {
+-	const Position centetTile = center.toTile();
++	// Automatic preserves the existing caller's behaviour. A mod can also
++	// mandate one policy for every explosion via fixedUserOptions.
++	if (Options::oxceBlastHitMode == 1)
++		hits = BlastHits::PerUnit;
++	else if (Options::oxceBlastHitMode == 2)
++		hits = BlastHits::PerTile;
++
++	const Position centerTile = center.toTile();
+ 	int hitSide = 0;
+ 	int diagonalWall = 0;
+ 	int power_;
+-	std::map<Tile*, int> tilesAffected;
++	// Per-unit blasts defer tile effects. Remember discovery order so
++	// damage rolls never depend on the addresses used as map keys.
++	struct BlastTile
++	{
++		int terrainDamage = 0; ///< Power converted to terrain damage for detonation.
++		int peak = 0;          ///< Strongest ray reaching this tile before the damage roll.
++	};
++	std::map<Tile*, BlastTile> tilesAffected;
++	// Map entries stay at stable addresses while later rays improve their peak.
++	struct Exposure
++	{
++		Tile *tile;
++		BattleUnit *unit;     ///< Occupant at first contact, including overlap from below.
++		const BlastTile *cell;
++	};
++	std::vector<Exposure> exposures;
+ 	std::vector<BattleItem*> toRemove;
+-	std::pair<std::map<Tile*, int>::iterator, bool> ret;
++	auto applyBlast = [&](Tile *tile, BattleUnit *unit, int strength)
++	{
++		const int damage = type->getRandomDamage(strength);
++		toRemove.clear();
++		if (unit)
++		{
++			BlastHit blast;
++			if (hits == BlastHits::PerUnit && unit->isBigUnit())
++			{
++				// Ammo can override its launcher. A grenade or a self-powered
++				// weapon is its own payload, so never multiply both item rules.
++				const auto *rules = unit->getUnitRules();
++				const auto *weapon = attack.weapon_item;
++				const auto *ammo = attack.damage_item;
++				const float fallback = weapon ? weapon->getRules()->getBlastVsLargeModifier() : 1.0f;
++				blast.healthMultiplier = rules ? rules->getBlastDamageModifier() : 1.0;
++				blast.healthMultiplier *= ammo ? ammo->getRules()->getBlastVsLargeModifier(fallback) : fallback;
++			}
++
++			// Mumble's direct-hit rule uses the actual projectile, never the
++			// intended target. Vertical hits and all splash retain OXCE's rules.
++			const Position pos = tile->getPosition();
++			Position relative(0, 0, 0);
++			if (pos == centerTile && (approach.x || approach.y))
++			{
++				relative = approach;
++				blast.directional = true;
++			}
++			else if (pos != centerTile)
++			{
++				const bool groundZero = (pos.z == centerTile.z && Position::distance2dSq(pos, centerTile) < 4)
++					|| pos.z > centerTile.z;
++				relative = groundZero ? Position(0, 0, -1) : centerTile + Position(0, 0, 5) - pos;
++			}
++			hitUnit(attack, unit, relative, damage, type, rangeAtack, blast);
++
++			// Carried items share the unit's exposure. Floor items stay per tile.
++			const int overkill = unit->getOverKillDamage();
++			if (overkill > 0)
++			{
++				for (auto *item : *unit->getInventory())
++				{
++					if (!hitUnit(attack, item->getUnit(), Position(0, 0, 0), overkill, type, rangeAtack)
++						&& type->getItemFinalDamage(overkill) > item->getRules()->getArmor())
++						toRemove.push_back(item);
++				}
++			}
++		}
++		for (auto *item : *tile->getInventory())
++		{
++			if (!hitUnit(attack, item->getUnit(), Position(0, 0, 0), damage, type)
++				&& type->getItemFinalDamage(damage) > item->getRules()->getArmor())
++				toRemove.push_back(item);
++		}
++		for (auto *item : toRemove)
++			_save->removeItem(item);
++		hitTile(tile, damage, type);
++	};
+ 
+ 	if (type->FireBlastCalc)
+ 	{
+@@ -3365,7 +3444,7 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 		vertdec = 0.5f * type->RadiusReduction;
+ 	}
+ 
+-	Tile *origin = _save->getTile(Position(centetTile));
++	Tile *origin = _save->getTile(Position(centerTile));
+ 	Tile *dest = nullptr;
+ 	if (origin->isBigWall()) //pre-calculations for bigwall deflection
+ 	{
+@@ -3386,7 +3465,7 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 			double sin_fi = sin(Deg2Rad(fi));
+ 			double cos_fi = cos(Deg2Rad(fi));
+ 
+-			origin = _save->getTile(centetTile);
++			origin = _save->getTile(centerTile);
+ 			dest = origin;
+ 			double l = 0;
+ 			int tileX, tileY, tileZ;
+@@ -3395,79 +3474,24 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 			{
+ 				if (power_ > 0)
+ 				{
+-					ret = tilesAffected.insert(std::make_pair(dest, 0)); // check if we had this tile already affected
+-
+-					const int tileDmg = type->getTileFinalDamage(power_);
+-					if (tileDmg > ret.first->second)
+-					{
+-						ret.first->second = tileDmg;
+-					}
+-					if (ret.second)
++					const auto [entry, firstVisit] = tilesAffected.try_emplace(dest);
++					auto &cell = entry->second;
++					cell.terrainDamage = std::max(cell.terrainDamage, type->getTileFinalDamage(power_));
++					cell.peak = std::max(cell.peak, power_);
++					if (firstVisit)
+ 					{
+-						const int damage = type->getRandomDamage(power_);
+-						BattleUnit *bu = dest->getOverlappingUnit(_save);
+-
+-						toRemove.clear();
+-						if (bu)
+-						{
+-							if (dest->getPosition() == centetTile)
+-							{
+-								// direct hit, similar to ground zero but AI will remember attacker, done for compatibility
+-								hitUnit(attack, bu, Position(0, 0, 0), damage, type, rangeAtack);
+-							}
+-							else if (
+-									(
+-										Position::distance2dSq(dest->getPosition(), centetTile) < 4
+-										&& dest->getPosition().z == centetTile.z
+-									)
+-									|| dest->getPosition().z > centetTile.z
+-								)
+-							{
+-								// ground zero effect is in effect, or unit is above explosion
+-								hitUnit(attack, bu, Position(0, 0, -1), damage, type, rangeAtack);
+-							}
+-							else
+-							{
+-								// directional damage relative to explosion position.
+-								// units above the explosion will be hit in the legs, units lateral to or below will be hit in the torso
+-								hitUnit(attack, bu, centetTile + Position(0, 0, 5) - dest->getPosition(), damage, type, rangeAtack);
+-							}
+-
+-							// Affect all items and units in inventory
+-							const int itemDamage = bu->getOverKillDamage();
+-							if (itemDamage > 0)
+-							{
+-								for (auto* bi : *bu->getInventory())
+-								{
+-									if (!hitUnit(attack, bi->getUnit(), Position(0, 0, 0), itemDamage, type, rangeAtack) && type->getItemFinalDamage(itemDamage) > bi->getRules()->getArmor())
+-									{
+-										toRemove.push_back(bi);
+-									}
+-								}
+-							}
+-						}
+-						// Affect all items and units on ground
+-						for (auto* bi : *dest->getInventory())
+-						{
+-							if (!hitUnit(attack, bi->getUnit(), Position(0, 0, 0), damage, type) && type->getItemFinalDamage(damage) > bi->getRules()->getArmor())
+-							{
+-								toRemove.push_back(bi);
+-							}
+-						}
+-						for (auto* bi : toRemove)
+-						{
+-							_save->removeItem(bi);
+-						}
+-
+-						hitTile(dest, damage, type);
++						if (hits == BlastHits::PerUnit)
++							exposures.push_back({dest, dest->getOverlappingUnit(_save), &cell});
++						else
++							applyBlast(dest, dest->getOverlappingUnit(_save), power_);
+ 					}
+ 				}
+ 
+ 				l += 1.0;
+ 
+-				tileX = int(floor(centetTile.x + 0.5 + l * sin_te * cos_fi));
+-				tileY = int(floor(centetTile.y + 0.5 + l * cos_te * cos_fi));
+-				tileZ = int(floor(centetTile.z + 0.5 + l * sin_fi));
++				tileX = int(floor(centerTile.x + 0.5 + l * sin_te * cos_fi));
++				tileY = int(floor(centerTile.y + 0.5 + l * cos_te * cos_fi));
++				tileZ = int(floor(centerTile.z + 0.5 + l * sin_fi));
+ 
+ 				origin = dest;
+ 				dest = _save->getTile(Position(tileX, tileY, tileZ));
+@@ -3517,12 +3541,34 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 		}
+ 	}
+ 
++	// One exposure per unit per blast, including units that
++	// protrude through a floor. Compare power after blockage, before rolling
++	// damage. Equal exposures keep the first tile reached by the blast.
++	if (hits == BlastHits::PerUnit)
++	{
++		std::map<BattleUnit*, const Exposure*> strongest;
++		for (const auto &hit : exposures)
++		{
++			if (!hit.unit)
++				continue;
++			auto &best = strongest[hit.unit];
++			if (!best || hit.cell->peak > best->cell->peak)
++				best = &hit;
++		}
++		// Even unselected tiles can contain items. Only the body is deduplicated.
++		for (const auto &hit : exposures)
++		{
++			const bool selected = hit.unit && strongest.at(hit.unit) == &hit;
++			applyBlast(hit.tile, selected ? hit.unit : nullptr, hit.cell->peak);
++		}
++	}
++
+ 	// now detonate the tiles affected by explosion
+ 	if (type->ToTile > 0.0f)
+ 	{
+ 		for (auto& pair : tilesAffected)
+ 		{
+-			if (detonate(pair.first, pair.second))
++			if (detonate(pair.first, pair.second.terrainDamage))
+ 			{
+ 				_save->addDestroyedObjective();
+ 			}
+@@ -3532,12 +3578,12 @@ void TileEngine::explode(BattleActionAttack attack, Position center, int power,
+ 				applyGravity(j);
+ 		}
+ 	}
+-	calculateLighting(LL_AMBIENT, centetTile, maxRadius + 1, true); // roofs could have been destroyed and fires could have been started
+-	calculateFOV(centetTile, maxRadius + 1, true, true);
+-	if (attack.attacker && Position::distance2d(centetTile, attack.attacker->getPosition()) > maxRadius + 1)
++	calculateLighting(LL_AMBIENT, centerTile, maxRadius + 1, true); // roofs could have been destroyed and fires could have been started
++	calculateFOV(centerTile, maxRadius + 1, true, true);
++	if (attack.attacker && Position::distance2d(centerTile, attack.attacker->getPosition()) > maxRadius + 1)
+ 	{
+ 		// unit is away from blast but its visibility can be affected by scripts.
+-		calculateFOV(centetTile, 1, false);
++		calculateFOV(centerTile, 1, false);
+ 	}
+ }
+ 
+diff --git a/src/Battlescape/TileEngine.h b/src/Battlescape/TileEngine.h
+index 849787736797ca9b83c7a18e8dcf794cc5d8d7fd..f3595053daf433486a6a82d5eeea1d61a79be533 100644
+--- a/src/Battlescape/TileEngine.h
++++ b/src/Battlescape/TileEngine.h
+@@ -192,11 +192,14 @@ public:
+ 	/// Handles experience training.
+ 	bool awardExperience(BattleActionAttack attack, BattleUnit *target, bool rangeAtack);
+ 	/// Handles unit hit.
+-	bool hitUnit(BattleActionAttack attack, BattleUnit *target, const Position &relative, int damage, const RuleDamageType *type, bool rangeAtack = true);
++	bool hitUnit(BattleActionAttack attack, BattleUnit *target, const Position &relative, int damage, const RuleDamageType *type, bool rangeAtack = true, BlastHit blast = {});
+ 	/// Handles bullet/weapon hits.
+ 	void hit(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, bool rangeAtack = true, int terrainMeleeTilePart = 0);
+-	/// Handles explosions.
+-	void explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius, bool rangeAtack = true);
++	/// Automatic mode uses the caller's policy. Only a projectile hitting
++	/// a body supplies an approach vector, pointing back towards the source.
++	enum class BlastHits { PerTile, PerUnit };
++	void explode(BattleActionAttack attack, Position center, int power, const RuleDamageType *type, int maxRadius,
++	             bool rangeAtack = true, BlastHits hits = BlastHits::PerTile, Position approach = {});
+ 	/// Checks if a destroyed tile starts an explosion.
+ 	Tile *checkForTerrainExplosions();
+ 	/// Unit opens door?
+diff --git a/src/Engine/Options.cpp b/src/Engine/Options.cpp
+index 480f2279161ac27adf6a81ab3bceacf30135f2fa..89364f55982a319f54da3acbc5ddc8fd64670ede 100644
+--- a/src/Engine/Options.cpp
++++ b/src/Engine/Options.cpp
+@@ -492,6 +492,8 @@ void createAdvancedOptionsOXCE()
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceNightVisionColor", &oxceNightVisionColor, 5, "STR_NIGHT_VISION_COLOR", "STR_BATTLESCAPE"));
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceAutoNightVisionThreshold", &oxceAutoNightVisionThreshold, 15, "STR_AUTO_NIGHT_VISION_THRESHOLD", "STR_BATTLESCAPE"));
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceShowAccuracyOnCrosshair", &oxceShowAccuracyOnCrosshair, 1, "STR_SHOW_ACCURACY_ON_CROSSHAIR", "STR_BATTLESCAPE"));
++	_info.push_back(OptionInfo(OPTION_OXCE, "oxceBlastHitMode", &oxceBlastHitMode, 0, "STR_BLAST_HIT_MODE", "STR_BATTLESCAPE"));
++	_info.push_back(OptionInfo(OPTION_OXCE, "oxceDirectionalExplosiveHits", &oxceDirectionalExplosiveHits, false, "STR_DIRECTIONAL_EXPLOSIVE_HITS", "STR_BATTLESCAPE"));
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceReactionFireThreshold", &oxceReactionFireThreshold, 0, "STR_REACTION_FIRE_THRESHOLD", "STR_BATTLESCAPE"));
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceAutoSell", &oxceAutoSell, false, "STR_AUTO_SELL", "STR_BATTLESCAPE"));
+ 	_info.push_back(OptionInfo(OPTION_OXCE, "oxceAutomaticPromotions", &oxceAutomaticPromotions, true, "STR_AUTOMATICPROMOTIONS", "STR_BATTLESCAPE"));
+diff --git a/src/Engine/Options.inc.h b/src/Engine/Options.inc.h
+index a08796ceda0f9f49671a864549312cb4e7fd30cd..68b16894eb718ffd49a86ce712ea29a7fff69e83 100644
+--- a/src/Engine/Options.inc.h
++++ b/src/Engine/Options.inc.h
+@@ -103,6 +103,8 @@ OPT bool oxcePlayBriefingMusicDuringEquipment;
+ OPT int oxceNightVisionColor;
+ OPT int oxceAutoNightVisionThreshold;
+ OPT int oxceShowAccuracyOnCrosshair;
++OPT int oxceBlastHitMode; ///< 0 automatic, 1 once per unit, 2 once per tile.
++OPT bool oxceDirectionalExplosiveHits;
+ OPT int oxceReactionFireThreshold;
+ OPT bool oxceAutoSell;
+ OPT bool oxceAutomaticPromotions;
+diff --git a/src/Menu/OptionsAdvancedState.cpp b/src/Menu/OptionsAdvancedState.cpp
+index 0de4e4c88761e3471ff01d0424fd5ef7d490849e..7b09e16bacd39d80309b84d294d31d52f8ac4ea0 100644
+--- a/src/Menu/OptionsAdvancedState.cpp
++++ b/src/Menu/OptionsAdvancedState.cpp
+@@ -17,7 +17,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include "OptionsAdvancedState.h"
+-#include <sstream>
++#include <iterator>
+ #include "../Engine/Game.h"
+ #include "../Mod/Mod.h"
+ #include "../Mod/RuleInterface.h"
+@@ -33,6 +33,19 @@
+ namespace OpenXcom
+ {
+ 
++static constexpr const char *blastHitModes[] = {"STR_BLAST_AUTO", "STR_BLAST_UNIT", "STR_BLAST_TILE"};
++
++// Use the same translated value when opening the list and when cycling a choice.
++static std::string integerOptionText(const State &state, const int *value)
++{
++	if (value == &Options::oxceBlastHitMode)
++	{
++		const int mode = *value >= 0 && *value < (int)std::size(blastHitModes) ? *value : 0;
++		return state.tr(blastHitModes[mode]);
++	}
++	return std::to_string(*value);
++}
++
+ /**
+  * Initializes all the elements in the Advanced Options window.
+  * @param game Pointer to the core game.
+@@ -93,7 +106,7 @@ OptionsAdvancedState::OptionsAdvancedState(OptionsOrigin origin) : OptionsBaseSt
+ 	_btnOTHER->onMousePress((ActionHandler)&OptionsAdvancedState::btnGroupPress, SDL_BUTTON_LEFT);
+ 	_btnOTHER->setVisible(false); // enable in your fork
+ 
+-	// how much room do we need for YES/NO
++	// Fit the widest translated choice in the value column.
+ 	Text text = Text(100, 9, 0, 0);
+ 	text.initText(_game->getMod()->getFont("FONT_BIG"), _game->getMod()->getFont("FONT_SMALL"), _game->getLanguage());
+ 	text.setText(tr("STR_YES"));
+@@ -102,6 +115,11 @@ OptionsAdvancedState::OptionsAdvancedState(OptionsOrigin origin) : OptionsBaseSt
+ 	int no = text.getTextWidth();
+ 
+ 	int rightcol = std::max(yes, no) + 2;
++	for (const auto *key : blastHitModes)
++	{
++		text.setText(tr(key));
++		rightcol = std::max(rightcol, text.getTextWidth() + 2);
++	}
+ 	int leftcol = _lstOptions->getWidth() - rightcol;
+ 
+ 	// Set up objects
+@@ -257,9 +275,7 @@ void OptionsAdvancedState::addSettings(const std::vector<OptionInfo> &settings)
+ 		}
+ 		else if (optionInfo.type() == OPTION_INT)
+ 		{
+-			std::ostringstream ss;
+-			ss << *optionInfo.asInt();
+-			value = ss.str();
++			value = integerOptionText(*this, optionInfo.asInt());
+ 		}
+ 		_lstOptions->addRow(2, name.c_str(), value.c_str());
+ 		// grey out fixed options
+@@ -400,7 +416,8 @@ void OptionsAdvancedState::lstOptionsClick(Action *action)
+ 			min = 1;
+ 			max = 10;
+ 		}
+-		else if (i == &Options::oxceInterceptGuiMaintenanceTime || i == &Options::oxceShowETAMode || i == &Options::oxceShowAccuracyOnCrosshair || i == &Options::oxceCrashedOrLanded)
++		else if (i == &Options::oxceInterceptGuiMaintenanceTime || i == &Options::oxceShowETAMode || i == &Options::oxceShowAccuracyOnCrosshair
++			|| i == &Options::oxceCrashedOrLanded || i == &Options::oxceBlastHitMode)
+ 		{
+ 			min = 0;
+ 			max = 2;
+@@ -443,9 +460,7 @@ void OptionsAdvancedState::lstOptionsClick(Action *action)
+ 			*i = min;
+ 		}
+ 
+-		std::ostringstream ss;
+-		ss << *i;
+-		settingText = ss.str();
++		settingText = integerOptionText(*this, i);
+ 	}
+ 	_lstOptions->setCellText(sel, 1, settingText);
+ }
+diff --git a/src/Mod/RuleDamageType.h b/src/Mod/RuleDamageType.h
+index 7cfa906bd465f36cf344ef10f2c0d80ddffa493c..ea89b17bceb7de8b67e6ec83bf4abb75d0502246 100644
+--- a/src/Mod/RuleDamageType.h
++++ b/src/Mod/RuleDamageType.h
+@@ -38,6 +38,13 @@ enum ItemDamageRandomType
+ 	DRT_EXPLOSION = 9,
+ };
+ 
++/// Transient data for one body's exposure, never inherited by items or secondary blasts.
++struct BlastHit
++{
++	double healthMultiplier = 1.0; ///< Applied once, after armour and before damage scripts.
++	bool directional = false;     ///< A projectile struck this body. Keep blast wound rules.
++};
++
+ /**
+  * Represents a specific damage type.
+  * @sa Item
+diff --git a/src/Mod/RuleItem.cpp b/src/Mod/RuleItem.cpp
+index 41a6ee4ec2b860ad0c4fe35f0d3d4f9caf277fe0..edd84cf97e94fbb0c394fefc348c79500827a5bd 100644
+--- a/src/Mod/RuleItem.cpp
++++ b/src/Mod/RuleItem.cpp
+@@ -17,6 +17,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include <algorithm>
++#include <cmath>
+ #include "LoadYaml.h"
+ #include "Mod.h"
+ #include "Armor.h"
+@@ -672,6 +673,11 @@ void RuleItem::load(const YAML::YamlNodeReader& node, Mod *mod, const ModScript&
+ 
+ 	reader.tryRead("powerRangeReduction", _powerRangeReduction);
+ 	reader.tryRead("powerRangeThreshold", _powerRangeThreshold);
++	if (reader.tryRead("blastVsLargeModifier", _blastVsLargeModifier)
++		&& (!std::isfinite(_blastVsLargeModifier) || _blastVsLargeModifier < 0))
++	{
++		throw Exception("Invalid blastVsLargeModifier for " + _type + " (expected a finite, non-negative number)");
++	}
+ 
+ 	reader.tryRead("psiRequired", _psiReqiured);
+ 	reader.tryRead("manaRequired", _manaRequired);
+diff --git a/src/Mod/RuleItem.h b/src/Mod/RuleItem.h
+index feaf6ff4cfa2022f2f94f0a11e97a3e7c4ea1929..d2556aeab44419024aa52c729c90ee22c684cad8 100644
+--- a/src/Mod/RuleItem.h
++++ b/src/Mod/RuleItem.h
+@@ -410,6 +410,7 @@ private:
+ 	std::vector<std::vector<std::string>> _compatibleAmmoNames = std::vector<std::vector<std::string>>(AmmoSlotMax);
+ 	std::vector<const RuleItem*> _compatibleAmmo[AmmoSlotMax];
+ 	std::unordered_map<const RuleItem*, int> _compatibleAmmoSlots;
++	float _blastVsLargeModifier = -1.0f; ///< Omitted on ammo: use the weapon's factor.
+ 	RuleDamageType _damageType, _meleeType;
+ 	bool _damageTypeSet, _meleeTypeSet;
+ 	RuleItemAction _confAimed, _confAuto, _confSnap, _confMelee;
+@@ -665,6 +666,11 @@ public:
+ 	int getPsiMissAnimationFrames() const { return _psiMissAnimFrames; }
+ 
+ 
++	/// A clip may override the weapon's blast modifier, including with an explicit 0 or 1.
++	float getBlastVsLargeModifier(float fallback = 1.0f) const
++	{
++		return _blastVsLargeModifier < 0 ? fallback : _blastVsLargeModifier;
++	}
+ 	/// Gets the item's power.
+ 	int getPower() const;
+ 	/// Gets the item's power used for AoE explosion animation.
+diff --git a/src/Mod/Unit.cpp b/src/Mod/Unit.cpp
+index 836d85e3c115d3f4e063d96d5ed2988b2deea859..150039c9c7a1e75817db2fce2b4406729246562d 100644
+--- a/src/Mod/Unit.cpp
++++ b/src/Mod/Unit.cpp
+@@ -17,6 +17,7 @@
+  * along with OpenXcom.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ #include "Unit.h"
++#include <cmath>
+ #include "../Engine/Exception.h"
+ #include "../Engine/ScriptBind.h"
+ #include "LoadYaml.h"
+@@ -80,6 +81,11 @@ void Unit::load(const YAML::YamlNodeReader& node, Mod *mod)
+ 	reader.tryRead("rank", _rank);
+ 	_stats.merge(reader["stats"].readVal(_stats));
+ 	mod->loadName(_type, _armorName, reader["armor"]);
++	if (reader.tryRead("blastDamageModifier", _blastDamageModifier)
++		&& (!std::isfinite(_blastDamageModifier) || _blastDamageModifier < 0))
++	{
++		throw Exception("Invalid blastDamageModifier for " + _type + " (expected a finite, non-negative number)");
++	}
+ 	reader.tryRead("standHeight", _standHeight);
+ 	reader.tryRead("kneelHeight", _kneelHeight);
+ 	reader.tryRead("floatHeight", _floatHeight);
+diff --git a/src/Mod/Unit.h b/src/Mod/Unit.h
+index 6bef22e13a62ed3d990d3ed16929f3b0a57b137f..95e66a9fdfd021ee0c04960bed8a6f918f6d3ca4 100644
+--- a/src/Mod/Unit.h
++++ b/src/Mod/Unit.h
+@@ -454,6 +454,7 @@ private:
+ 	std::string _rank;
+ 	UnitStats _stats;
+ 	std::string _armorName;
++	float _blastDamageModifier = 1.0f;
+ 	const Armor* _armor;
+ 	int _standHeight, _kneelHeight, _floatHeight;
+ 	std::vector<int> _deathSound, _panicSound, _berserkSound, _aggroSound;
+@@ -522,6 +523,8 @@ public:
+ 	int getFloatHeight() const;
+ 	/// Gets the armor type.
+ 	const Armor* getArmor() const;
++	/// Large units take this fraction of post-armour HP damage in single-exposure blasts.
++	float getBlastDamageModifier() const { return _blastDamageModifier; }
+ 	/// Gets the alien race type.
+ 	std::string getRace() const;
+ 	/// Gets the alien rank.
+diff --git a/src/Savegame/BattleUnit.cpp b/src/Savegame/BattleUnit.cpp
+index 8e88c9f45eab5e658abe353360ffed45839a5bfb..8a939233510669414b822887d5f221bb61041408 100644
+--- a/src/Savegame/BattleUnit.cpp
++++ b/src/Savegame/BattleUnit.cpp
+@@ -1643,7 +1643,7 @@ static inline void setValueMax(int& value, int diff, int min, int max)
+  * @param type The type of damage being inflicted.
+  * @return damage done after adjustment
+  */
+-int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type, SavedBattleGame *save, BattleActionAttack attack, UnitSide sideOverride, UnitBodyPart bodypartOverride)
++int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type, SavedBattleGame *save, BattleActionAttack attack, UnitSide sideOverride, UnitBodyPart bodypartOverride, BlastHit blast)
+ {
+ 	if (save->isPreview())
+ 	{
+@@ -1705,7 +1705,13 @@ int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type
+ 			case 6:	side = SIDE_LEFT; 										break;
+ 			case 7:	side = RNG::generate(0,2) < 2 ? SIDE_FRONT:SIDE_LEFT; 	break;
+ 			}
+-			if (relative.z >= getHeight())
++			// A direct blast changes the plate that absorbs the hit, not the wound.
++			// The relative vector describes the incoming path, not a limb's height.
++			if (blast.directional)
++			{
++				bodypart = BODYPART_TORSO;
++			}
++			else if (relative.z >= getHeight())
+ 			{
+ 				bodypart = BODYPART_HEAD;
+ 			}
+@@ -1834,7 +1840,15 @@ int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type
+ 			std::get<toTime>(args.data) += type->getTimeFinalDamage(damage);
+ 
+ 			// health change
+-			std::get<toHealth>(args.data) += type->getHealthFinalDamage(damage);
++			// Mumble's large-unit rule scales HP loss only. Let scripts see and
++			// override the result, including zero. Never multiply a healing roll.
++			int healthLoss = type->getHealthFinalDamage(damage);
++			if (healthLoss > 0 && blast.healthMultiplier != 1.0)
++			{
++				constexpr int maxLoss = UnitStats::BaseStatLimit * (1 + UnitStats::OverkillMultipler);
++				healthLoss = static_cast<int>(std::round(std::min<double>(maxLoss, healthLoss * blast.healthMultiplier)));
++			}
++			std::get<toHealth>(args.data) += healthLoss;
+ 
+ 			// mana change
+ 			std::get<toMana>(args.data) += type->getManaFinalDamage(damage);
+@@ -1955,7 +1969,8 @@ int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type
+ 			}
+ 		}
+ 
+-		// AI direct hit tracking
++		// AI direct hit tracking. A facing vector replaces the usual zero
++		// offset at the point of impact, but the shooter is still spotted.
+ 		std::get<arg_attackerTurnsSinceSpotted>(args.data) = 255;
+ 		std::get<arg_attackerTurnsLeftSpottedForSnipers>(args.data) = 0;
+ 		if (attack.attacker)
+@@ -1966,7 +1981,7 @@ int BattleUnit::damage(Position relative, int damage, const RuleDamageType *type
+ 			if (getFaction() != attack.attacker->getFaction() &&
+ 				(attack.type == BA_AIMEDSHOT || attack.type == BA_SNAPSHOT || attack.type == BA_AUTOSHOT) &&
+ 				attack.damage_item != nullptr &&
+-				(relative == Position(0,0,0) || (attack.damage_item->getRules()->getExplosionRadius(attack) == 0)))
++				(blast.directional || relative == Position(0,0,0) || (attack.damage_item->getRules()->getExplosionRadius(attack) == 0)))
+ 			{
+ 				AIModule *ai = getAIModule();
+ 				if (ai != 0)
+diff --git a/src/Savegame/BattleUnit.h b/src/Savegame/BattleUnit.h
+index 8e0399255fd5cb9a5554a8c3027d220056fe4542..df895063aa8a13b22e613f147b3e842df6076cae 100644
+--- a/src/Savegame/BattleUnit.h
++++ b/src/Savegame/BattleUnit.h
+@@ -332,7 +332,7 @@ public:
+ 	/// Get overkill damage to unit.
+ 	int getOverKillDamage() const;
+ 	/// Do damage to the unit.
+-	int damage(Position relative, int power, const RuleDamageType *type, SavedBattleGame *save, BattleActionAttack attack, UnitSide sideOverride = SIDE_MAX, UnitBodyPart bodypartOverride = BODYPART_MAX);
++	int damage(Position relative, int power, const RuleDamageType *type, SavedBattleGame *save, BattleActionAttack attack, UnitSide sideOverride = SIDE_MAX, UnitBodyPart bodypartOverride = BODYPART_MAX, BlastHit blast = {});
+ 	/// Heal stun level of the unit.
+ 	void healStun(int power);
+ 	/// Gets the unit's stun level.
